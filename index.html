@@ -2,324 +2,92 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070d" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
   <title>Rubik CFOP AI (Offline)</title>
-  <style>
-    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --ok: #22c55e; }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); padding: 12px; max-width: 520px; margin-inline: auto; }
-    h1 { font-size: 1.2rem; margin: 4px 0 8px; display: flex; justify-content: space-between; align-items: center; }
-    .badge { font-size: 0.72rem; padding: 3px 8px; border-radius: 99px; background: #334155; color: var(--accent); }
-    .card { background: var(--card); border-radius: 14px; padding: 12px; margin-bottom: 12px; border: 1px solid #334155; }
-    .cam-wrap { position: relative; width: 100%; aspect-ratio: 1/1; background: #000; border-radius: 12px; overflow: hidden; }
-    video { width: 100%; height: 100%; object-fit: cover; }
-    .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-    .grid-box { width: 66%; height: 66%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; border: 3px solid rgba(56,189,248,0.9); border-radius: 8px; padding: 4px; background: rgba(0,0,0,0.08); }
-    .grid-cell { border: 1px dashed rgba(255,255,255,0.65); border-radius: 4px; display: flex; align-items: center; justify-content: center; }
-    .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 4px #000; }
-    .hint-top, .hint-bot { position: absolute; left: 50%; transform: translateX(-50%); background: rgba(15,23,42,0.82); padding: 4px 10px; border-radius: 99px; font-size: 0.78rem; white-space: nowrap; }
-    .hint-top { top: 8px; }
-    .hint-bot { bottom: 8px; }
-    .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-    button { flex: 1; padding: 11px 10px; border: none; border-radius: 10px; font-weight: 600; font-size: 0.92rem; cursor: pointer; background: #334155; color: #fff; }
-    button.primary { background: var(--accent); color: #0f172a; }
-    button.success { background: var(--ok); color: #052e16; }
-    button:disabled { opacity: 0.45; }
-    .face-tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 10px; }
-    .tab { padding: 7px 2px; text-align: center; border-radius: 8px; font-size: 0.78rem; background: #0f172a; border: 1px solid #334155; cursor: pointer; }
-    .tab.active { border-color: var(--accent); background: #0c4a6e; }
-    .tab.done { border-color: var(--ok); }
-    .net { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-    .mini-face { background: #0f172a; padding: 6px; border-radius: 8px; }
-    .mini-title { font-size: 0.72rem; color: var(--muted); text-align: center; margin-bottom: 4px; }
-    .mini-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
-    .sticker { aspect-ratio: 1/1; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); cursor: pointer; }
-    .sol-box { font-family: ui-monospace, monospace; font-size: 0.9rem; line-height: 1.55; }
-    .phase { padding: 6px 8px; border-radius: 8px; background: #0f172a; margin-bottom: 6px; }
-    .phase b { color: var(--accent); }
-    #status { font-size: 0.85rem; color: var(--muted); margin-top: 6px; }
-  </style>
 </head>
 <body>
-  <h1>
-    <span>Rubik CFOP AI</span>
-    <span class="badge" id="netBadge">Đang tải AI...</span>
-  </h1>
+<div id="app">
+  <header>
+    <h1><b>Rubik</b> CFOP AI</h1>
+    <span class="badge" id="badge">Đang tải AI...</span>
+  </header>
 
-  <div class="card">
-    <div class="face-tabs" id="faceTabs"></div>
-    <div class="cam-wrap">
-      <video id="video" autoplay playsinline muted></video>
-      <div class="overlay">
-        <div class="hint-top" id="hintTop">Trên: -</div>
-        <div class="grid-box" id="gridPreview"></div>
-        <div class="hint-bot" id="hintBot">Dưới: -</div>
+  <main>
+    <!-- 1. QUÉT -->
+    <section class="view on">
+      <div class="steps" id="faceTabs"></div>
+      <div class="card">
+        <div class="camwrap" id="camWrap">
+          <video id="video" autoplay playsinline muted></video>
+          <div class="grid" id="gridPrev"></div>
+          <div class="edge t" id="eT"></div><div class="edge b" id="eB"></div>
+          <div class="edge l" id="eL"></div><div class="edge r" id="eR"></div>
+          <div class="camMsg" id="camMsg">Bấm "Bật Camera", đặt mặt Rubik vừa khung và đúng chiều theo nhãn 4 cạnh.</div>
+        </div>
+        <div class="row">
+          <button id="bCam">Bật Camera</button>
+          <button id="bTorch" disabled>Flash</button>
+        </div>
+        <button class="pri big" id="bSnap" disabled>Chụp mặt</button>
+        <p class="st" id="status"></p>
       </div>
-    </div>
-    <div class="btn-row">
-      <button id="btnCam" onclick="startCamera()">Bật Camera</button>
-      <button id="btnSnap" class="primary" onclick="captureFace()" disabled>Chụp Mặt Này</button>
-    </div>
-    <div id="status">Khởi tạo ONNX Runtime...</div>
-  </div>
+    </section>
 
-  <div class="card">
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-      <b style="font-size:0.9rem;">Lưới 6 mặt (Chạm vào ô để sửa màu)</b>
-      <span id="validText" style="font-size:0.75rem; color:var(--muted);">Chưa đủ 6 mặt</span>
-    </div>
-    <div class="net" id="cubeNet"></div>
-    <div class="btn-row">
-      <button onclick="testRandomScramble()">Thử Scramble Ngẫu Nhiên</button>
-      <button id="btnSolve" class="success" onclick="solveScannedCube()" disabled>Giải CFOP</button>
-    </div>
-  </div>
+    <!-- 2. KIỂM TRA -->
+    <section class="view">
+      <div class="card">
+        <b>Sửa màu: chọn màu rồi chạm ô sai</b>
+        <div class="net" id="net"></div>
+        <div class="pal" id="pal"></div>
+        <p class="vt" id="vt"></p>
+        <p class="st" id="scr"></p>
+        <div class="row">
+          <button id="bScr">Scramble ngẫu nhiên 25 bước</button>
+        </div>
+        <button class="ok big" id="bSolve" disabled>Giải CFOP</button>
+      </div>
+    </section>
 
-  <div class="card" id="resultCard" style="display:none;">
-    <b style="font-size:0.95rem;">Lời giải CFOP (Cầm mặt U ở trên, F trước mặt):</b>
-    <div class="sol-box" id="solOut" style="margin-top:8px;"></div>
-  </div>
+    <!-- 3. GIẢI 3D -->
+    <section class="view">
+      <div class="empty" id="solEmpty">Chưa có lời giải. Hãy quét hoặc tạo scramble rồi bấm "Giải CFOP".</div>
+      <div id="solBody" style="display:none">
+        <canvas id="cv"></canvas>
+        <div class="cur"><div class="mv" id="mv">-</div><div class="ar" id="ar"></div><div class="tx" id="tx"></div></div>
+        <div class="phases" id="phases"></div>
+        <div class="chips" id="chips"></div>
+        <div class="ctl">
+          <button id="bHome" aria-label="Về đầu"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zM20 5v14L9 12zM12 5v14L1 12z" transform="translate(2 0)"/></svg></button>
+          <button id="bPrev" aria-label="Lùi 1 bước"><svg viewBox="0 0 24 24"><path d="M17 4v16L6 12z"/></svg></button>
+          <button id="bPlay" class="pri pp" aria-label="Phát"></button>
+          <button id="bNext" aria-label="Tiến 1 bước"><svg viewBox="0 0 24 24"><path d="M7 4v16l11-8z"/></svg></button>
+        </div>
+        <div class="spd">Tốc độ <input id="spd" type="range" min="0.5" max="2" step="0.1" value="1" /><span id="spdv">1.0x</span></div>
+        <div class="info" id="info"></div>
+        <div class="info"><span id="pos"></span><span>Vuốt khối để xoay góc nhìn</span></div>
+      </div>
+    </section>
+  </main>
 
-  <canvas id="canvas" style="display:none;"></canvas>
-  <script src="./ort/ort.wasm.min.js"></script>
-  <script src="./rubik_solver.js"></script>
-  <script>
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    }
+  <nav>
+    <button class="on"><b>1</b>Quét</button>
+    <button><b>2</b>Kiểm tra</button>
+    <button><b>3</b>Giải 3D</button>
+  </nav>
+</div>
 
-    // Thứ tự quét trực quan: F(2) -> R(5) -> B(3) -> L(4) -> U(0) -> D(1)
-    const SCAN_ORDER = [
-      { f: 2, code: "F (Trước)", top: "Trên: U (Đỉnh)", bot: "Dưới: D (Đáy Cross)" },
-      { f: 5, code: "R (Phải)",  top: "Trên: U (Đỉnh)", bot: "Dưới: D (Đáy Cross)" },
-      { f: 3, code: "B (Sau)",   top: "Trên: U (Đỉnh)", bot: "Dưới: D (Đáy Cross)" },
-      { f: 4, code: "L (Trái)",  top: "Trên: U (Đỉnh)", bot: "Dưới: D (Đáy Cross)" },
-      { f: 0, code: "U (Trên)",  top: "Trên: B (Sau)",  bot: "Dưới: F (Trước)" },
-      { f: 1, code: "D (Đáy)",   top: "Trên: F (Trước)",bot: "Dưới: B (Sau)" },
-    ];
-    const FACE_NAMES = ["U (Trên)", "D (Đáy)", "F (Trước)", "B (Sau)", "L (Trái)", "R (Phải)"];
-    const COLOR_CSS = ["#f8fafc", "#facc15", "#22c55e", "#3b82f6", "#fb923c", "#ef4444"]; // U,D,F,B,L,R mặc định hiển thị
+<div id="busy"><div class="spin"></div><div id="busyMsg"></div></div>
+<div id="toast"></div>
 
-    let curStep = 0;
-    const rawRGB = Array(54).fill(null); // [r,g,b] từ camera
-    const capturedFaces = new Set();
-    let cubeState = solvedCube();
-    const solver = new RubikCFOPSolver();
-
-    // Dựng lưới chấm xem trước trên camera
-    const gridPreview = document.getElementById('gridPreview');
-    for (let i = 0; i < 9; i++) {
-      const cell = document.createElement('div');
-      cell.className = 'grid-cell';
-      const dot = document.createElement('div');
-      dot.className = 'dot';
-      dot.id = `camdot_${i}`;
-      cell.appendChild(dot);
-      gridPreview.appendChild(cell);
-    }
-
-    function rgbToLab(r, g, b) {
-      let R = r/255, G = g/255, B = b/255;
-      R = R > 0.04045 ? Math.pow((R+0.055)/1.055, 2.4) : R/12.92;
-      G = G > 0.04045 ? Math.pow((G+0.055)/1.055, 2.4) : G/12.92;
-      B = B > 0.04045 ? Math.pow((B+0.055)/1.055, 2.4) : B/12.92;
-      const x = (R*0.4124 + G*0.3576 + B*0.1805)/0.95047;
-      const y = (R*0.2126 + G*0.7152 + B*0.0722);
-      const z = (R*0.0193 + G*0.1192 + B*0.9505)/1.08883;
-      const fn = v => v > 0.008856 ? Math.cbrt(v) : (7.787*v) + 16/116;
-      const fx = fn(x), fy = fn(y), fz = fn(z);
-      return [116*fy - 16, 500*(fx - fy), 200*(fy - fz)];
-    }
-
-    function calibrateColorsFromCenters() {
-      if (capturedFaces.size < 6) return;
-      const centerLabs = [];
-      for (let f = 0; f < 6; f++) {
-        const cRgb = rawRGB[f * 9 + 4];
-        centerLabs.push(rgbToLab(cRgb[0], cRgb[1], cRgb[2]));
-        COLOR_CSS[f] = `rgb(${cRgb[0]}, ${cRgb[1]}, ${cRgb[2]})`;
-      }
-      for (let i = 0; i < 54; i++) {
-        if (i % 9 === 4) { cubeState[i] = Math.floor(i / 9); continue; }
-        const lab = rgbToLab(rawRGB[i][0], rawRGB[i][1], rawRGB[i][2]);
-        let bestF = 0, bestD = Infinity;
-        for (let f = 0; f < 6; f++) {
-          const d = (lab[0]-centerLabs[f][0])**2 + (lab[1]-centerLabs[f][1])**2 + (lab[2]-centerLabs[f][2])**2;
-          if (d < bestD) { bestD = d; bestF = f; }
-        }
-        cubeState[i] = bestF;
-      }
-    }
-
-    function renderUI() {
-      const tabs = document.getElementById('faceTabs');
-      tabs.innerHTML = '';
-      SCAN_ORDER.forEach((item, idx) => {
-        const d = document.createElement('div');
-        d.className = 'tab' + (idx === curStep ? ' active' : '') + (capturedFaces.has(item.f) ? ' done' : '');
-        d.textContent = item.code.split(' ')[0];
-        d.onclick = () => { curStep = idx; renderUI(); };
-        tabs.appendChild(d);
-      });
-      document.getElementById('hintTop').textContent = SCAN_ORDER[curStep].top;
-      document.getElementById('hintBot').textContent = SCAN_ORDER[curStep].bot;
-
-      const net = document.getElementById('cubeNet');
-      net.innerHTML = '';
-      for (let f = 0; f < 6; f++) {
-        const box = document.createElement('div');
-        box.className = 'mini-face';
-        box.innerHTML = `<div class="mini-title">${FACE_NAMES[f]}</div>`;
-        const mg = document.createElement('div');
-        mg.className = 'mini-grid';
-        for (let i = 0; i < 9; i++) {
-          const idx54 = f * 9 + i;
-          const st = document.createElement('div');
-          st.className = 'sticker';
-          st.style.background = COLOR_CSS[cubeState[idx54]];
-          st.onclick = () => {
-            if (i === 4) return; // Không đổi tâm
-            cubeState[idx54] = (cubeState[idx54] + 1) % 6;
-            renderUI();
-          };
-          mg.appendChild(st);
-        }
-        box.appendChild(mg);
-        net.appendChild(box);
-      }
-
-      const counts = [0,0,0,0,0,0];
-      for (let i = 0; i < 54; i++) counts[cubeState[i]]++;
-      const valid = counts.every(c => c === 9);
-      const vt = document.getElementById('validText');
-      if (valid) {
-        vt.textContent = "Hợp lệ (mỗi màu 9 ô) ✓";
-        vt.style.color = "#22c55e";
-      } else {
-        vt.textContent = "Đếm màu: " + counts.join('/');
-        vt.style.color = "#f87171";
-      }
-      document.getElementById('btnSolve').disabled = !(solver.ready && valid);
-    }
-
-    async function startCamera() {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 720 }, height: { ideal: 720 } }
-        });
-        const video = document.getElementById('video');
-        video.srcObject = stream;
-        document.getElementById('btnSnap').disabled = false;
-        document.getElementById('btnCam').textContent = "Camera Đang Bật";
-        requestAnimationFrame(sampleLiveDots);
-      } catch (err) {
-        alert("Không mở được camera: " + err.message);
-      }
-    }
-
-    function readGridColors() {
-      const video = document.getElementById('video');
-      if (!video.videoWidth) return null;
-      const canvas = document.getElementById('canvas');
-      const sz = Math.min(video.videoWidth, video.videoHeight);
-      canvas.width = 300; canvas.height = 300;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      const sx = (video.videoWidth - sz) / 2, sy = (video.videoHeight - sz) / 2;
-      ctx.drawImage(video, sx, sy, sz, sz, 0, 0, 300, 300);
-
-      // Lưới 66% nằm giữa khung -> biên từ 51 đến 249 (rộng 198px)
-      const colors = [];
-      for (let r = 0; r < 3; r++) {
-        for (let c = 0; c < 3; c++) {
-          const cx = Math.round(51 + (c + 0.5) * 66);
-          const cy = Math.round(51 + (r + 0.5) * 66);
-          const data = ctx.getImageData(cx - 6, cy - 6, 13, 13).data;
-          let sr = 0, sg = 0, sb = 0, n = data.length / 4;
-          for (let k = 0; k < data.length; k += 4) { sr += data[k]; sg += data[k+1]; sb += data[k+2]; }
-          colors.push([Math.round(sr/n), Math.round(sg/n), Math.round(sb/n)]);
-        }
-      }
-      return colors;
-    }
-
-    function sampleLiveDots() {
-      const cols = readGridColors();
-      if (cols) {
-        for (let i = 0; i < 9; i++) {
-          document.getElementById(`camdot_${i}`).style.background = `rgb(${cols[i][0]},${cols[i][1]},${cols[i][2]})`;
-        }
-      }
-      requestAnimationFrame(sampleLiveDots);
-    }
-
-    function captureFace() {
-      const cols = readGridColors();
-      if (!cols) return;
-      const f = SCAN_ORDER[curStep].f;
-      for (let i = 0; i < 9; i++) rawRGB[f * 9 + i] = cols[i];
-      capturedFaces.add(f);
-      if (capturedFaces.size === 6) {
-        calibrateColorsFromCenters();
-        document.getElementById('status').textContent = "Đã quét đủ 6 mặt! Kiểm tra lưới dưới rồi bấm Giải CFOP.";
-      } else {
-        curStep = (curStep + 1) % 6;
-        document.getElementById('status').textContent = `Đã chụp mặt ${FACE_NAMES[f]}. Mời chụp tiếp mặt ${SCAN_ORDER[curStep].code}!`;
-      }
-      renderUI();
-    }
-
-    function testRandomScramble() {
-      let s = solvedCube();
-      const seq = [];
-      let lastF = -1;
-      for (let i = 0; i < 25; i++) {
-        let m;
-        do { m = Math.floor(Math.random() * 18); } while (Math.floor(m/3) === lastF);
-        lastF = Math.floor(m/3);
-        seq.push(MOVE_NAMES[m]);
-        s = applyMove(s, m);
-      }
-      cubeState = s;
-      document.getElementById('status').textContent = "Đã tạo Scramble mẫu 25 bước: " + seq.join(' ');
-      renderUI();
-    }
-
-    async function solveScannedCube() {
-      const btn = document.getElementById('btnSolve');
-      btn.disabled = true;
-      const t0 = performance.now();
-      try {
-        const res = await solver.solveFullCFOP(cubeState, msg => {
-          document.getElementById('status').textContent = msg;
-        });
-        const dt = ((performance.now() - t0) / 1000).toFixed(2);
-        const totalMoves = res.Cross.length + res.F2L.reduce((a, b) => a + b.moves.length, 0) + res.OLL.length + res.PLL.length;
-        let html = `<div class="phase"><b>Cross (${res.Cross.length}):</b> ${res.Cross.join(' ') || '(Đã xong)'}</div>`;
-        for (const p of res.F2L) {
-          html += `<div class="phase"><b>F2L-${p.slot} (${p.moves.length}):</b> ${p.moves.join(' ') || '(Đã xong)'}</div>`;
-        }
-        html += `<div class="phase"><b>OLL (${res.OLL.length}):</b> ${res.OLL.join(' ') || '(OLL Skip!)'}</div>`;
-        html += `<div class="phase"><b>PLL (${res.PLL.length}):</b> ${res.PLL.join(' ') || '(PLL Skip!)'}</div>`;
-        html += `<div style="margin-top:8px; color:#22c55e;"><b>Tổng: ${totalMoves} bước | Giải xong trong ${dt}s (Offline!)</b></div>`;
-        document.getElementById('solOut').innerHTML = html;
-        document.getElementById('resultCard').style.display = 'block';
-        document.getElementById('status').textContent = `Hoàn tất giải CFOP trong ${dt}s!`;
-      } catch (e) {
-        alert(e.message);
-        document.getElementById('status').textContent = e.message;
-      }
-      btn.disabled = false;
-    }
-
-    (async () => {
-      renderUI();
-      await solver.init(msg => document.getElementById('status').textContent = msg);
-      document.getElementById('netBadge').textContent = "Offline Ready ✓";
-      document.getElementById('status').textContent = "7 model AI đã sẵn sàng! Bật Camera hoặc bấm 'Thử Scramble Ngẫu Nhiên'.";
-      renderUI();
-    })();
-  </script>
+<script src="./ort/ort.wasm.min.js"></script>
+<script src="./rubik_solver.js"></script>
+<script src="./cube3d.js"></script>
+<script src="./app.js"></script>
 </body>
 </html>
