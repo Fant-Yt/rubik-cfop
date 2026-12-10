@@ -1,0 +1,9 @@
+{
+  "name": "Rubik CFOP AI Offline",
+  "short_name": "CFOP AI",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "description": "AI giải Rubik 3x3 bằng CFOP chạy 100% Offline"
+}
