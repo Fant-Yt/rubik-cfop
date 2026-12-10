@@ -1,0 +1,321 @@
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const FN = ['U','D','F','B','L','R'], FVN = ['Trên','Đáy','Trước','Sau','Trái','Phải'];
+  const DEF = [[245,245,245],[250,204,21],[34,197,94],[59,130,246],[249,115,22],[239,68,68]];
+  const SCAN = [2,5,3,4,0,1];
+  // [trên, dưới, trái, phải] của từng mặt khi quét
+  const NB = { 2:[0,1,4,5], 5:[0,1,2,3], 3:[0,1,5,4], 4:[0,1,3,2], 0:[3,2,4,5], 1:[2,3,4,5] };
+  const PH_COL = { Cross:'#22d3ee', F2L:'#818cf8', OLL:'#fbbf24', PLL:'#34d399' };
+  const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const buzz = () => { try { navigator.vibrate && navigator.vibrate(15); } catch (e) {} };
+
+  let cols = DEF.map(c => c.slice());
+  let state = solvedCube(), warn = new Uint8Array(54), raw = Array(54).fill(null);
+  const got = new Set();
+  let step = 0, sel = 0, tab = 0, stream = null, track = null, torchOn = false, lastSample = 0;
+  const solver = new RubikCFOPSolver();
+  let cube = null;
+  // Lời giải
+  let sol = null; // { start, mv:[], states:[], phases:[{name,col,s,e}], total }
+  let p = 0, playing = false, token = 0, speed = 1;
+
+  /* ---------- Tiện ích màu ---------- */
+  function lab(c) {
+    let [r, g, b] = c.map(v => v / 255);
+    const f = v => v > 0.04045 ? Math.pow((v + 0.055) / 1.055, 2.4) : v / 12.92;
+    r = f(r); g = f(g); b = f(b);
+    const x = (r*0.4124 + g*0.3576 + b*0.1805) / 0.95047, y = r*0.2126 + g*0.7152 + b*0.0722, z = (r*0.0193 + g*0.1192 + b*0.9505) / 1.08883;
+    const t = v => v > 0.008856 ? Math.cbrt(v) : 7.787*v + 16/116;
+    const fx = t(x), fy = t(y), fz = t(z);
+    return [116*fy - 16, 500*(fx - fy), 200*(fy - fz)];
+  }
+  function vivid(c) { // làm sạch màu camera cho mô hình 3D
+    const r = c[0]/255, g = c[1]/255, b = c[2]/255, mx = Math.max(r,g,b), mn = Math.min(r,g,b), d = mx - mn;
+    const l = (mx + mn) / 2, s = d === 0 ? 0 : d / (1 - Math.abs(2*l - 1));
+    if (s < 0.28 && l > 0.5) return '#f5f5f5';
+    let h = 0;
+    if (d) h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return `hsl(${Math.round(h*60)},88%,52%)`;
+  }
+
+  /* ---------- Điều hướng ---------- */
+  function go(n) {
+    if (n === 2 && !sol) return;
+    if (n !== 0) stopCam();
+    if (n !== 2) { token++; playing = false; updPlay(); }
+    tab = n;
+    document.querySelectorAll('.view').forEach((v, i) => v.classList.toggle('on', i === n));
+    document.querySelectorAll('nav button').forEach((b, i) => {
+      b.classList.toggle('on', i === n);
+      b.classList.toggle('dn', i < n || (i === 2 && !!sol && n !== 2));
+    });
+    if (n === 1) renderNet();
+    if (n === 2) { if (!cube) cube = new Cube3D($('cv')); cube.resize(); cube.setColors(cols.map(vivid)); updSol(); }
+    buzz();
+  }
+
+  /* ---------- Camera ---------- */
+  function setupGrid() {
+    const g = $('gridPrev');
+    for (let i = 0; i < 9; i++) g.insertAdjacentHTML('beforeend', `<i><b id="d${i}"></b></i>`);
+  }
+  function edgeHTML(f) { return `<span style="background:${css(got.has(f) ? cols[f] : DEF[f])}"></span>${FN[f]} · ${FVN[f]}`; }
+  function scanUI() {
+    const f = SCAN[step];
+    $('faceTabs').innerHTML = SCAN.map((x, i) => `<div data-i="${i}" class="${i === step ? 'act' : ''} ${got.has(x) ? 'done' : ''}">${FN[x]}<small>${FVN[x]}</small></div>`).join('');
+    const nb = NB[f];
+    ['eT','eB','eL','eR'].forEach((id, i) => { $(id).innerHTML = edgeHTML(nb[i]); });
+    $('bSnap').textContent = `Chụp mặt ${FN[f]} (${FVN[f]}) — tâm ${got.has(f) ? '✓ đã quét' : ''}`.trim();
+    $('status').textContent = got.size === 6 ? 'Đủ 6 mặt! Bấm tab 2 để kiểm tra, hoặc chụp lại mặt bất kỳ.' : `Đã quét ${got.size}/6 mặt. Giữ U trên cùng theo viền chỉ dẫn.`;
+  }
+  async function startCam() {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      $('video').srcObject = stream;
+      track = stream.getVideoTracks()[0];
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      $('bTorch').disabled = !caps.torch;
+      $('bSnap').disabled = false;
+      $('bCam').textContent = 'Tắt Camera';
+      $('camMsg').style.display = 'none';
+      requestAnimationFrame(sampleLive);
+    } catch (e) { toast('Không mở được camera: ' + e.message); }
+  }
+  function stopCam() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = track = null; torchOn = false;
+    $('video').srcObject = null;
+    $('bCam').textContent = 'Bật Camera'; $('bSnap').disabled = true; $('bTorch').disabled = true; $('bTorch').classList.remove('on');
+    $('camMsg').style.display = '';
+  }
+  async function toggleTorch() {
+    if (!track) return;
+    try { torchOn = !torchOn; await track.applyConstraints({ advanced: [{ torch: torchOn }] }); $('bTorch').classList.toggle('on', torchOn); }
+    catch (e) { torchOn = false; toast('Máy không hỗ trợ bật đèn flash'); }
+  }
+  const cvs = document.createElement('canvas'); cvs.width = cvs.height = 300;
+  const cx2 = cvs.getContext('2d', { willReadFrequently: true });
+  function readGrid() {
+    const v = $('video');
+    if (!v.videoWidth) return null;
+    const sz = Math.min(v.videoWidth, v.videoHeight);
+    cx2.drawImage(v, (v.videoWidth - sz) / 2, (v.videoHeight - sz) / 2, sz, sz, 0, 0, 300, 300);
+    const out = [];
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+      const x = Math.round(51 + (c + 0.5) * 66), y = Math.round(51 + (r + 0.5) * 66);
+      const d = cx2.getImageData(x - 7, y - 7, 15, 15).data;
+      let R = 0, G = 0, B = 0; const n = d.length / 4;
+      for (let k = 0; k < d.length; k += 4) { R += d[k]; G += d[k+1]; B += d[k+2]; }
+      out.push([Math.round(R/n), Math.round(G/n), Math.round(B/n)]);
+    }
+    return out;
+  }
+  function sampleLive(now) {
+    if (!stream || tab !== 0) return;
+    if (now - lastSample > 100) {
+      lastSample = now;
+      const c = readGrid();
+      if (c) for (let i = 0; i < 9; i++) $('d' + i).style.background = css(c[i]);
+    }
+    requestAnimationFrame(sampleLive);
+  }
+  function snap() {
+    const c = readGrid();
+    if (!c) return;
+    buzz();
+    const w = $('camWrap'); w.classList.remove('flash'); void w.offsetWidth; w.classList.add('flash');
+    const f = SCAN[step];
+    for (let i = 0; i < 9; i++) raw[f * 9 + i] = c[i];
+    got.add(f);
+    if (got.size === 6) {
+      calibrate();
+      scanUI();
+      setTimeout(() => go(1), 450);
+      return;
+    }
+    for (let k = 1; k <= 6; k++) { const s = (step + k) % 6; if (!got.has(SCAN[s])) { step = s; break; } }
+    scanUI();
+  }
+
+  /* ---------- Nhận diện màu CIE Lab + cân bằng 9 ô/màu ---------- */
+  function calibrate() {
+    if (got.size < 6) return;
+    for (let f = 0; f < 6; f++) cols[f] = raw[f * 9 + 4].slice();
+    const cl = cols.map(lab), pairs = [], near = [];
+    for (let i = 0; i < 54; i++) {
+      if (i % 9 === 4) { state[i] = (i / 9) | 0; warn[i] = 0; continue; }
+      const L = lab(raw[i]), d = cl.map(c => Math.hypot(L[0]-c[0], L[1]-c[1], L[2]-c[2]));
+      near[i] = { d, o: [0,1,2,3,4,5].sort((a, b) => d[a] - d[b]) };
+      for (let f = 0; f < 6; f++) pairs.push([d[f], i, f]);
+    }
+    pairs.sort((a, b) => a[0] - b[0]);
+    const cnt = [1,1,1,1,1,1], done = new Uint8Array(54);
+    for (const [, i, f] of pairs) {
+      if (done[i] || cnt[f] >= 9) continue;
+      state[i] = f; cnt[f]++; done[i] = 1;
+    }
+    for (let i = 0; i < 54; i++) {
+      if (i % 9 === 4) continue;
+      const n = near[i];
+      warn[i] = (n.d[n.o[1]] < n.d[n.o[0]] * 1.45 + 4 || state[i] !== n.o[0]) ? 1 : 0;
+    }
+  }
+
+  /* ---------- Kiểm tra & sửa màu ---------- */
+  const POS = { 0:[4,1], 4:[1,4], 2:[4,4], 5:[7,4], 3:[10,4], 1:[4,7] }; // [cột, hàng] trong lưới 12x9
+  function renderNet() {
+    let h = '';
+    for (const f of [0,4,2,5,3,1]) {
+      const [c, r] = POS[f];
+      h += `<div class="face" style="grid-column:${c}/span 3;grid-row:${r}/span 3">`;
+      for (let i = 0; i < 9; i++) {
+        const k = f * 9 + i;
+        h += `<div class="sk${warn[k] ? ' w' : ''}" data-i="${k}" style="background:${css(cols[state[k]])}"></div>`;
+      }
+      h += `<u>${FN[f]}</u></div>`;
+    }
+    $('net').innerHTML = h;
+    const cnt = [0,0,0,0,0,0];
+    for (let i = 0; i < 54; i++) cnt[state[i]]++;
+    $('pal').innerHTML = cols.map((c, i) => `<div data-c="${i}" class="${i === sel ? 'sel' : ''} ${cnt[i] !== 9 ? 'bad' : ''}" style="background:${css(c)}">${cnt[i]}/9</div>`).join('');
+    const ok = cnt.every(x => x === 9), nw = warn.reduce((a, b) => a + b, 0);
+    const vt = $('vt');
+    vt.style.color = ok ? 'var(--ok)' : 'var(--er)';
+    vt.textContent = (ok ? 'Hợp lệ: mỗi màu đúng 9 ô ✓' : 'Sai số lượng màu — chạm bảng màu rồi chạm ô sai để tô lại.') + (nw ? `  ⚠ ${nw} ô dễ nhầm (viền vàng nhấp nháy)` : '');
+    $('bSolve').disabled = !(solver.ready && ok);
+  }
+  function scramble() {
+    let s = solvedCube(), last = -1; const seq = [];
+    for (let i = 0; i < 25; i++) {
+      let m; do { m = Math.floor(Math.random() * 18); } while (((m / 3) | 0) === last);
+      last = (m / 3) | 0; seq.push(MOVE_NAMES[m]); s = applyMove(s, m);
+    }
+    state = s; warn.fill(0); cols = DEF.map(c => c.slice()); sol = null;
+    renderNet(); $('scr').textContent = 'Scramble: ' + seq.join(' ');
+    buzz();
+  }
+
+  /* ---------- Giải ---------- */
+  async function doSolve() {
+    buzz(); sol = null; $('busyMsg').textContent = 'Đang chuẩn bị...'; $('busy').classList.add('on');
+    await new Promise(r => setTimeout(r, 60));
+    const t0 = performance.now();
+    try {
+      const res = await solver.solveFullCFOP(state, m => { $('busyMsg').textContent = m; });
+      const groups = [{ n: 'Cross', c: PH_COL.Cross, m: res.Cross }]
+        .concat(res.F2L.map(x => ({ n: 'F2L-' + x.slot, c: PH_COL.F2L, m: x.moves })))
+        .concat([{ n: 'OLL', c: PH_COL.OLL, m: res.OLL }, { n: 'PLL', c: PH_COL.PLL, m: res.PLL }]);
+      const mv = [], phases = [], chipCol = [];
+      for (const g of groups) {
+        const s = mv.length;
+        g.m.forEach(nm => { mv.push(MOVE_NAMES.indexOf(nm)); chipCol.push(g.c); });
+        phases.push({ name: g.n, col: g.c, s, e: mv.length });
+      }
+      const states = [state.slice()];
+      for (let k = 0; k < mv.length; k++) states.push(applyMove(states[k], mv[k]));
+      sol = { start: state.slice(), mv, states, phases, chipCol, dt: ((performance.now() - t0) / 1000).toFixed(2) };
+      p = 0; playing = false; token++;
+      renderSol();
+      go(2);
+      if (cube) cube.setState(states[0]);
+      updSol();
+    } catch (e) { toast(e.message); }
+    $('busy').classList.remove('on');
+  }
+  const SYM = ['↻', '↻²', '↺'], DES = ['chiều kim đồng hồ', 'xoay 180°', 'ngược chiều kim đồng hồ'];
+  function renderSol() {
+    $('solEmpty').style.display = 'none'; $('solBody').style.display = '';
+    $('phases').innerHTML = sol.phases.map((ph, i) => `<div data-i="${i}" style="--c:${ph.col}" class="${ph.e === ph.s ? 'skip' : ''}">${ph.name}<small>${ph.e - ph.s ? ph.e - ph.s + ' bước' : 'Bỏ qua'}</small></div>`).join('');
+    $('chips').innerHTML = sol.mv.map((m, i) => `<span data-i="${i}" style="--c:${sol.chipCol[i]}">${MOVE_NAMES[m]}</span>`).join('');
+    $('info').innerHTML = `<span>Tổng ${sol.mv.length} bước</span><span>AI giải trong ${sol.dt}s (offline)</span>`;
+  }
+  function updSol() {
+    if (!sol) return;
+    const N = sol.mv.length;
+    document.querySelectorAll('#chips span').forEach((c, i) => { c.classList.toggle('past', i < p); c.classList.toggle('cur', i === p); });
+    const cur = document.querySelector('#chips span.cur');
+    if (cur) { const ch = $('chips'); ch.scrollTo({ left: cur.offsetLeft - ch.clientWidth / 2 + cur.offsetWidth / 2, behavior: 'smooth' }); }
+    document.querySelectorAll('#phases div').forEach((d, i) => { const ph = sol.phases[i]; d.classList.toggle('act', p >= ph.s && p < ph.e || (p === N && i === sol.phases.length - 1)); });
+    if (p < N) {
+      const m = sol.mv[p], f = (m / 3) | 0, t = m % 3;
+      $('mv').textContent = MOVE_NAMES[m]; $('ar').textContent = SYM[t];
+      $('tx').textContent = `Mặt ${FVN[f]} (${FN[f]}) ${DES[t]}`;
+    } else { $('mv').textContent = '✓'; $('ar').textContent = ''; $('tx').textContent = 'Đã giải xong khối Rubik!'; }
+    $('pos').textContent = `Bước ${p}/${N}`;
+    if (cube && !playing && cube.anim === null) cube.setHint(p < N ? (sol.mv[p] / 3) | 0 : null);
+  }
+  function updPlay() { const b = $('bPlay'); if (b) b.innerHTML = playing ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>'; }
+  const dur = () => Math.max(110, 520 / speed);
+  function jump(k) {
+    token++; playing = false; updPlay();
+    if (cube) cube.setState(sol.states[k]);
+    p = k; updSol();
+  }
+  async function fwd() {
+    if (p >= sol.mv.length) return false;
+    const k = p; cube.setHint(null);
+    const ok = await cube.animate(sol.mv[k], dur());
+    if (!ok) return false;
+    p = k + 1; updSol(); return true;
+  }
+  async function back() {
+    if (p <= 0) return;
+    const k = p - 1, m = sol.mv[k], inv = ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 1 ? 1 : 0);
+    cube.setState(sol.states[p]); cube.setHint(null);
+    const ok = await cube.animate(inv, dur());
+    if (ok) { p = k; updSol(); }
+  }
+  async function play() {
+    if (playing) { token++; playing = false; updPlay(); return; }
+    if (p >= sol.mv.length) jump(0);
+    playing = true; updPlay(); const my = ++token;
+    while (playing && my === token && p < sol.mv.length) { if (!(await fwd())) break; }
+    if (my === token) { playing = false; updPlay(); updSol(); }
+  }
+  async function manual(fn) {
+    token++; playing = false; updPlay();
+    cube.setState(sol.states[p]); await fn();
+  }
+
+  /* ---------- Toast / sự kiện ---------- */
+  let tt = 0;
+  function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 5000); }
+
+  function bind() {
+    setupGrid();
+    document.querySelectorAll('nav button').forEach((b, i) => b.addEventListener('click', () => go(i)));
+    $('faceTabs').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) { step = +d.dataset.i; scanUI(); buzz(); } });
+    $('bCam').addEventListener('click', () => { buzz(); stream ? stopCam() : startCam(); });
+    $('bTorch').addEventListener('click', () => { buzz(); toggleTorch(); });
+    $('bSnap').addEventListener('click', snap);
+    $('net').addEventListener('click', e => {
+      const d = e.target.closest('[data-i]'); if (!d) return;
+      const i = +d.dataset.i; if (i % 9 === 4) return;
+      state[i] = sel; warn[i] = 0; sol = null; buzz(); renderNet();
+    });
+    $('pal').addEventListener('click', e => { const d = e.target.closest('[data-c]'); if (d) { sel = +d.dataset.c; buzz(); renderNet(); } });
+    $('bScr').addEventListener('click', scramble);
+    $('bSolve').addEventListener('click', doSolve);
+    $('phases').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) { buzz(); jump(sol.phases[+d.dataset.i].s); } });
+    $('chips').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) { buzz(); jump(+d.dataset.i); } });
+    $('bHome').addEventListener('click', () => { buzz(); jump(0); });
+    $('bPrev').addEventListener('click', () => { buzz(); manual(back); });
+    $('bPlay').addEventListener('click', () => { buzz(); play(); });
+    $('bNext').addEventListener('click', () => { buzz(); manual(fwd); });
+    $('spd').addEventListener('input', e => { speed = +e.target.value; $('spdv').textContent = speed.toFixed(1) + 'x'; });
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  (async () => {
+    bind(); updPlay(); scanUI(); renderNet();
+    try {
+      await solver.init(m => { $('badge').textContent = m; });
+      $('badge').textContent = 'Offline sẵn sàng ✓'; $('badge').className = 'badge ok';
+    } catch (e) {
+      $('badge').textContent = 'Lỗi nạp AI'; $('badge').className = 'badge err';
+      toast('Không nạp được model ONNX: ' + e.message);
+    }
+    renderNet();
+  })();
+})();

@@ -1,9 +1,15 @@
-const CACHE_NAME = 'rubik-cfop-ai-v1';
+const CACHE_NAME = 'rubik-cfop-ai-v2';
 const ASSETS = [
   './',
   './index.html',
+  './styles.css',
+  './app.js',
+  './cube3d.js',
   './rubik_solver.js',
   './manifest.json',
+  './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
   './ort/ort.wasm.min.js',
   './ort/ort-wasm-simd-threaded.mjs',
   './ort/ort-wasm-simd-threaded.wasm',
@@ -18,14 +24,17 @@ const ASSETS = [
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(ASSETS))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
-    .then(() => self.clients.claim())
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
 });
 
