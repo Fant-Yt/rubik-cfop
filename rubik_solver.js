@@ -1,5 +1,9 @@
 // Bộ giải Rubik 3x3 CFOP chạy 100% Offline trên trình duyệt bằng ONNX Runtime Web
-ort.env.wasm.wasmPaths = './ort/';
+const ORT_BASE = new URL('./ort/', window.location.href).href;
+ort.env.wasm.wasmPaths = {
+  mjs: ORT_BASE + 'ort-wasm-simd-threaded.mjs',
+  wasm: ORT_BASE + 'ort-wasm-simd-threaded.wasm'
+};
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.simd = true;
 
