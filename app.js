@@ -4,17 +4,11 @@
   const FN = ['U','D','F','B','L','R'], FVN = ['Trên','Đáy','Trước','Sau','Trái','Phải'];
   const DEF = [[245,245,245],[250,204,21],[34,197,94],[59,130,246],[249,115,22],[239,68,68]];
   const SCAN = [2,5,3,4,0,1];
-  // [trên, dưới, trái, phải] của từng mặt khi quét
   const NB = { 2:[0,1,4,5], 5:[0,1,2,3], 3:[0,1,5,4], 4:[0,1,3,2], 0:[3,2,4,5], 1:[2,3,4,5] };
-  const PH_COL = { Cross:'#22d3ee', F2L:'#818cf8', OLL:'#fbbf24', PLL:'#34d399' };
+  const PH_COL = { Cross:'#22d3ee', F2L:'#818cf8', OLL:'#fbbf24', PLL:'#34d399', FIX:'#f43f5e' };
   const STAGE_NAMES = [
-    '1. Cross (Chữ thập đáy)',
-    '2. F2L - Cặp FL',
-    '3. F2L - Cặp FR',
-    '4. F2L - Cặp BL',
-    '5. F2L - Cặp BR',
-    '6. OLL (Mặt trên)',
-    '7. PLL (Hoàn thiện)'
+    '1. Cross (Chữ thập đáy)', '2. F2L - Cặp FL', '3. F2L - Cặp FR',
+    '4. F2L - Cặp BL', '5. F2L - Cặp BR', '6. OLL (Mặt trên)', '7. PLL (Hoàn thiện)'
   ];
   const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
   const buzz = () => { try { navigator.vibrate && navigator.vibrate(15); } catch (e) {} };
@@ -25,11 +19,8 @@
   let step = 0, sel = 0, tab = 0, stream = null, track = null, torchOn = false, lastSample = 0;
   const solver = new RubikCFOPSolver();
   let cube = null;
-  // Lời giải
-  let sol = null;
-  let p = 0, playing = false, token = 0, speed = 1;
+  let sol = null, p = 0, playing = false, token = 0, speed = 1;
 
-  /* ---------- Tiện ích màu ---------- */
   function lab(c) {
     let [r, g, b] = c.map(v => v / 255);
     const f = v => v > 0.04045 ? Math.pow((v + 0.055) / 1.055, 2.4) : v / 12.92;
@@ -50,7 +41,6 @@
     return `hsl(${Math.round(h*60)},88%,52%)`;
   }
 
-  /* ---------- Điều hướng ---------- */
   function go(n) {
     if (n === 2 && !sol) return;
     if (n !== 0) stopCam();
@@ -64,14 +54,11 @@
     if (n === 1) renderNet();
     if (n === 2) {
       if (!cube) cube = new Cube3D($('cv'));
-      cube.resize();
-      cube.setColors(cols.map(vivid));
-      updSol();
+      cube.resize(); cube.setColors(cols.map(vivid)); updSol();
     }
     buzz();
   }
 
-  /* ---------- Camera ---------- */
   function setupGrid() {
     const g = $('gridPrev');
     for (let i = 0; i < 9; i++) g.insertAdjacentHTML('beforeend', `<i><b id="d${i}"></b></i>`);
@@ -91,17 +78,14 @@
       $('video').srcObject = stream;
       track = stream.getVideoTracks()[0];
       const caps = track.getCapabilities ? track.getCapabilities() : {};
-      $('bTorch').disabled = !caps.torch;
-      $('bSnap').disabled = false;
-      $('bCam').textContent = 'Tắt Camera';
-      $('camMsg').style.display = 'none';
+      $('bTorch').disabled = !caps.torch; $('bSnap').disabled = false;
+      $('bCam').textContent = 'Tắt Camera'; $('camMsg').style.display = 'none';
       requestAnimationFrame(sampleLive);
     } catch (e) { toast('Không mở được camera: ' + e.message); }
   }
   function stopCam() {
     if (stream) stream.getTracks().forEach(t => t.stop());
-    stream = track = null; torchOn = false;
-    $('video').srcObject = null;
+    stream = track = null; torchOn = false; $('video').srcObject = null;
     $('bCam').textContent = 'Bật Camera'; $('bSnap').disabled = true; $('bTorch').disabled = true; $('bTorch').classList.remove('on');
     $('camMsg').style.display = '';
   }
@@ -145,8 +129,7 @@
     for (let i = 0; i < 9; i++) raw[f * 9 + i] = c[i];
     got.add(f);
     if (got.size === 6) {
-      calibrate();
-      scanUI();
+      calibrate(); scanUI();
       setTimeout(() => go(1), 450);
       return;
     }
@@ -154,7 +137,6 @@
     scanUI();
   }
 
-  /* ---------- Nhận diện màu CIE Lab + cân bằng 9 ô/màu ---------- */
   function calibrate() {
     if (got.size < 6) return;
     for (let f = 0; f < 6; f++) cols[f] = raw[f * 9 + 4].slice();
@@ -178,7 +160,6 @@
     }
   }
 
-  /* ---------- Kiểm tra & sửa màu ---------- */
   const POS = { 0:[4,1], 4:[1,4], 2:[4,4], 5:[7,4], 3:[10,4], 1:[4,7] };
   function renderNet() {
     let h = '';
@@ -212,24 +193,28 @@
     buzz();
   }
 
-  /* ---------- Giải CFOP kèm bảng tiến độ trực tiếp ---------- */
-  async function doSolve() {
+  function askPhysicalFix(msg) {
+    return new Promise(resolve => {
+      $('fixMsg').textContent = msg;
+      $('fixModal').classList.add('on');
+      $('bFixCancel').onclick = () => { $('fixModal').classList.remove('on'); resolve(false); };
+      $('bFixProceed').onclick = () => { $('fixModal').classList.remove('on'); resolve(true); };
+    });
+  }
+
+  async function doSolve(allowPhysicalFix = false) {
     buzz(); sol = null;
     $('busyTitle').textContent = 'Đang giải Rubik (CFOP)...';
-    $('busySub').textContent = 'Khởi động...';
+    $('busySub').textContent = 'Đang kiểm tra cấu trúc khối...';
     $('busyTime').textContent = '0.0s';
-    $('busyFill').style.width = '2%';
-    $('busyDetail').textContent = 'Đang chuẩn bị mạng nơ-ron...';
+    $('busyFill').style.width = '5%';
+    $('busyDetail').textContent = 'Đang chuẩn bị...';
     $('busySteps').innerHTML = STAGE_NAMES.map((n, i) => `<div class="bstep" id="bs_${i}"><span>${n}</span><span>○ chờ</span></div>`).join('');
     $('busy').classList.add('on');
 
     const cancelBtn = $('bCancelSolve');
     cancelBtn.disabled = false;
-    cancelBtn.onclick = () => {
-      cancelBtn.disabled = true;
-      $('busyDetail').textContent = 'Đang dừng...';
-      solver.abort();
-    };
+    cancelBtn.onclick = () => { cancelBtn.disabled = true; $('busyDetail').textContent = 'Đang dừng...'; solver.abort(); };
 
     const t0 = performance.now();
     const timer = setInterval(() => {
@@ -244,64 +229,88 @@
           $('busySub').textContent = STAGE_NAMES[ev.stage];
           $('busyDetail').textContent = ev.detail || '';
           if (row) { row.className = 'bstep run'; row.lastChild.textContent = '⟳ đang giải'; }
-        } else if (ev.status === 'prog') {
-          $('busyDetail').textContent = ev.detail || '';
         } else if (ev.status === 'done') {
-          if (row) {
-            row.className = 'bstep done';
-            row.lastChild.textContent = `✓ ${ev.moves} bước · ${(ev.ms / 1000).toFixed(1)}s`;
-          }
+          if (row) { row.className = 'bstep done'; row.lastChild.textContent = `✓ ${ev.moves} bước · ${(ev.ms / 1000).toFixed(1)}s`; }
         }
-      });
+      }, { allowPhysicalFix });
 
       const groups = [{ n: 'Cross', c: PH_COL.Cross, m: res.Cross }]
         .concat(res.F2L.map(x => ({ n: 'F2L-' + x.slot, c: PH_COL.F2L, m: x.moves })))
         .concat([{ n: 'OLL', c: PH_COL.OLL, m: res.OLL }, { n: 'PLL', c: PH_COL.PLL, m: res.PLL }]);
-      const mv = [], phases = [], chipCol = [];
+
+      const steps = [], phases = [], states = [state.slice()];
       for (const g of groups) {
-        const s = mv.length;
-        g.m.forEach(nm => { mv.push(MOVE_NAMES.indexOf(nm)); chipCol.push(g.c); });
-        phases.push({ name: g.n, col: g.c, s, e: mv.length });
+        const sIdx = steps.length;
+        for (const nm of g.m) {
+          const m = MOVE_NAMES.indexOf(nm);
+          steps.push({ type: 'move', m, label: nm, col: g.c });
+          states.push(applyMove(states[states.length - 1], m));
+        }
+        phases.push({ name: g.n, col: g.c, s: sIdx, e: steps.length });
       }
-      const states = [state.slice()];
-      for (let k = 0; k < mv.length; k++) states.push(applyMove(states[k], mv[k]));
-      sol = { start: state.slice(), mv, states, phases, chipCol, res, dt: ((performance.now() - t0) / 1000).toFixed(2) };
+      if (res.physicalFixes && res.physicalFixes.length > 0) {
+        const sIdx = steps.length;
+        for (const fx of res.physicalFixes) {
+          steps.push({ type: 'fix', label: fx.label, sym: fx.sym, desc: fx.desc, col: PH_COL.FIX, afterState: fx.afterState });
+          states.push(fx.afterState.slice());
+        }
+        phases.push({ name: 'Sửa tay', col: PH_COL.FIX, s: sIdx, e: steps.length });
+      }
+
+      sol = { start: state.slice(), steps, states, phases, res, dt: ((performance.now() - t0) / 1000).toFixed(2) };
       p = 0; playing = false; token++;
       renderSol();
       go(2);
       if (cube) cube.setState(states[0]);
       updSol();
     } catch (e) {
-      toast(e.message === 'CANCELLED' ? 'Đã hủy quá trình giải.' : e.message);
-    } finally {
       clearInterval(timer);
       $('busy').classList.remove('on');
+      if (e.code === 'FIXABLE_PHYSICAL') {
+        const proceed = await askPhysicalFix(e.message);
+        if (proceed) doSolve(true);
+        return;
+      }
+      toast(e.message === 'CANCELLED' ? 'Đã hủy quá trình giải.' : e.message);
+      return;
     }
+    clearInterval(timer);
+    $('busy').classList.remove('on');
   }
 
   const SYM = ['↻', '↻²', '↺'], DES = ['chiều kim đồng hồ', 'xoay 180°', 'ngược chiều kim đồng hồ'];
   function renderSol() {
     $('solEmpty').style.display = 'none'; $('solBody').style.display = '';
     $('phases').innerHTML = sol.phases.map((ph, i) => `<div data-i="${i}" style="--c:${ph.col}" class="${ph.e === ph.s ? 'skip' : ''}">${ph.name}<small>${ph.e - ph.s ? ph.e - ph.s + ' bước' : 'Bỏ qua'}</small></div>`).join('');
-    $('chips').innerHTML = sol.mv.map((m, i) => `<span data-i="${i}" style="--c:${sol.chipCol[i]}">${MOVE_NAMES[m]}</span>`).join('');
+    $('chips').innerHTML = sol.steps.map((st, i) => `<span data-i="${i}" style="--c:${st.col}">${st.label}</span>`).join('');
     const fLen = sol.res.F2L.reduce((a, b) => a + b.moves.length, 0);
-    $('info').innerHTML = `<span>C:${sol.res.Cross.length} · F:${fLen} · O:${sol.res.OLL.length} · P:${sol.res.PLL.length} → <b>${sol.mv.length} bước</b></span><span>${sol.dt}s (offline)</span>`;
+    const fixNote = sol.res.physicalFixes.length ? ` + ${sol.res.physicalFixes.length} sửa tay` : '';
+    $('info').innerHTML = `<span>C:${sol.res.Cross.length} · F:${fLen} · O:${sol.res.OLL.length} · P:${sol.res.PLL.length}${fixNote} → <b>${sol.steps.length} bước</b></span><span>${sol.dt}s (offline)</span>`;
   }
 
   function updSol() {
     if (!sol) return;
-    const N = sol.mv.length;
+    const N = sol.steps.length;
     document.querySelectorAll('#chips span').forEach((c, i) => { c.classList.toggle('past', i < p); c.classList.toggle('cur', i === p); });
     const cur = document.querySelector('#chips span.cur');
     if (cur) { const ch = $('chips'); ch.scrollTo({ left: cur.offsetLeft - ch.clientWidth / 2 + cur.offsetWidth / 2, behavior: 'smooth' }); }
     document.querySelectorAll('#phases div').forEach((d, i) => { const ph = sol.phases[i]; d.classList.toggle('act', p >= ph.s && p < ph.e || (p === N && i === sol.phases.length - 1)); });
     if (p < N) {
-      const m = sol.mv[p], f = (m / 3) | 0, t = m % 3;
-      $('mv').textContent = MOVE_NAMES[m]; $('ar').textContent = SYM[t];
-      $('tx').textContent = `Mặt ${FVN[f]} (${FN[f]}) ${DES[t]}`;
+      const st = sol.steps[p];
+      if (st.type === 'move') {
+        const f = (st.m / 3) | 0, t = st.m % 3;
+        $('mv').textContent = st.label; $('ar').textContent = SYM[t];
+        $('tx').textContent = `Mặt ${FVN[f]} (${FN[f]}) ${DES[t]}`;
+      } else {
+        $('mv').textContent = st.label; $('ar').textContent = st.sym;
+        $('tx').textContent = st.desc;
+      }
     } else { $('mv').textContent = '✓'; $('ar').textContent = ''; $('tx').textContent = 'Đã giải xong khối Rubik!'; }
     $('pos').textContent = `Bước ${p}/${N}`;
-    if (cube && !playing && cube.anim === null) cube.setHint(p < N ? (sol.mv[p] / 3) | 0 : null);
+    if (cube && !playing && cube.anim === null) {
+      const st = p < N ? sol.steps[p] : null;
+      cube.setHint(st ? (st.type === 'move' ? (st.m / 3) | 0 : 0) : null);
+    }
   }
   function updPlay() { const b = $('bPlay'); if (b) b.innerHTML = playing ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>'; }
   const dur = () => Math.max(110, 520 / speed);
@@ -311,24 +320,37 @@
     p = k; updSol();
   }
   async function fwd() {
-    if (p >= sol.mv.length) return false;
-    const k = p; cube.setHint(null);
-    const ok = await cube.animate(sol.mv[k], dur());
-    if (!ok) return false;
+    if (p >= sol.steps.length) return false;
+    const k = p, st = sol.steps[k];
+    cube.setHint(null);
+    if (st.type === 'move') {
+      const ok = await cube.animate(st.m, dur());
+      if (!ok) return false;
+    } else {
+      const my = token;
+      await new Promise(r => setTimeout(r, Math.max(350, dur())));
+      if (my !== token) return false;
+      cube.setState(sol.states[k + 1]);
+    }
     p = k + 1; updSol(); return true;
   }
   async function back() {
     if (p <= 0) return;
-    const k = p - 1, m = sol.mv[k], inv = ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 1 ? 1 : 0);
-    cube.setState(sol.states[p]); cube.setHint(null);
-    const ok = await cube.animate(inv, dur());
-    if (ok) { p = k; updSol(); }
+    const k = p - 1, st = sol.steps[k];
+    if (st.type === 'move') {
+      const m = st.m, inv = ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 1 ? 1 : 0);
+      cube.setState(sol.states[p]); cube.setHint(null);
+      const ok = await cube.animate(inv, dur());
+      if (ok) { p = k; updSol(); }
+    } else {
+      cube.setState(sol.states[k]); p = k; updSol();
+    }
   }
   async function play() {
     if (playing) { token++; playing = false; updPlay(); return; }
-    if (p >= sol.mv.length) jump(0);
+    if (p >= sol.steps.length) jump(0);
     playing = true; updPlay(); const my = ++token;
-    while (playing && my === token && p < sol.mv.length) { if (!(await fwd())) break; }
+    while (playing && my === token && p < sol.steps.length) { if (!(await fwd())) break; }
     if (my === token) { playing = false; updPlay(); updSol(); }
   }
   async function manual(fn) {
@@ -336,7 +358,6 @@
     cube.setState(sol.states[p]); await fn();
   }
 
-  /* ---------- Toast / sự kiện ---------- */
   let tt = 0;
   function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 5000); }
 
@@ -354,7 +375,7 @@
     });
     $('pal').addEventListener('click', e => { const d = e.target.closest('[data-c]'); if (d) { sel = +d.dataset.c; buzz(); renderNet(); } });
     $('bScr').addEventListener('click', scramble);
-    $('bSolve').addEventListener('click', doSolve);
+    $('bSolve').addEventListener('click', () => doSolve(false));
     $('phases').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) { buzz(); jump(sol.phases[+d.dataset.i].s); } });
     $('chips').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) { buzz(); jump(+d.dataset.i); } });
     $('bHome').addEventListener('click', () => { buzz(); jump(0); });
