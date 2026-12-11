@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#05070d" />
+  <meta name="theme-color" content="#0e0f12" />
   <meta name="mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
-  <title>Rubik CFOP AI (Offline)</title>
+  <title>Rubik CFOP</title>
 </head>
 <body>
 <div id="app">
   <header>
-    <h1><b>Rubik</b> CFOP AI</h1>
-    <span class="badge" id="badge">Đang tải AI...</span>
+    <h1>Rubik <b>CFOP</b></h1>
+    <span class="badge" id="badge">Đang nạp mô hình…</span>
   </header>
 
   <main>
@@ -77,7 +77,7 @@
     <section class="view">
       <div class="card">
         <div class="stat-hdr">
-          <b>Statistic for this run</b>
+          <b>Ván vừa giải</b>
           <span id="statRunTag" class="stat-tag">Chưa giải</span>
         </div>
         <div id="statRunBody">
@@ -87,10 +87,19 @@
 
       <div class="card">
         <div class="stat-hdr">
-          <b>Statistic All Time</b>
+          <b>Tổng hợp</b>
           <button id="bResetStats" class="stat-reset">Xóa lịch sử</button>
         </div>
         <div id="statAllBody"></div>
+      </div>
+    </section>
+    <!-- 5. CHƠI -->
+    <section class="view">
+      <div class="card">
+        <canvas id="cv2"></canvas>
+        <p class="st" id="sbInfo"></p>
+        <div class="row"><button id="bSbUndo">Hoàn tác</button><button id="bSbScr">Xáo trộn</button><button id="bSbReset">Về nguyên</button></div>
+        <button class="ok big" id="bSbSolve">Giải khối này</button>
       </div>
     </section>
   </main>
@@ -100,7 +109,7 @@
     <button><b>2</b>Kiểm tra</button>
     <button><b>3</b>Giải 3D</button>
     <button><b>4</b>Thống kê</button>
-  </nav>
+    <button><b>5</b>Chơi</button>
   </nav>
 </div>
 

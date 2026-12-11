@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rubik-cfop-ai-v11';
+const CACHE_NAME = 'rubik-cfop-ai-v12';
 const ASSETS = [
   './',
   './index.html',

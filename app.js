@@ -5,7 +5,7 @@
   const DEF = [[245,245,245],[250,204,21],[34,197,94],[59,130,246],[249,115,22],[239,68,68]];
   const SCAN = [2,5,3,4,0,1];
   const NB = { 2:[0,1,4,5], 5:[0,1,2,3], 3:[0,1,5,4], 4:[0,1,3,2], 0:[3,2,4,5], 1:[2,3,4,5] };
-  const PH_COL = { Cross:'#22d3ee', F2L:'#818cf8', OLL:'#fbbf24', PLL:'#34d399', FIX:'#f43f5e' };
+  const PH_COL = { Cross:'#4f9fd0', F2L:'#9a8cd6', OLL:'#e8a33d', PLL:'#5fb98a', FIX:'#e0685d' };
   const STAGE_NAMES = [
     '1. Cross (Chữ thập đáy)', '2. F2L - Cặp FL', '3. F2L - Cặp FR',
     '4. F2L - Cặp BL', '5. F2L - Cặp BR', '6. OLL (Mặt trên)', '7. PLL (Hoàn thiện)'
@@ -77,6 +77,7 @@
       cube.resize(); cube.setColors(cols.map(vivid)); updSol();
     }
     if (n === 3) renderStats();
+    if (n === 4) initSandbox();
     buzz();
   }
 
@@ -355,7 +356,7 @@
       const kpis = `
         <div class="stat-kpis">
           <div class="kpi"><small>Tổng số bước</small><b class="ac">${r.totalMoves} bước${r.physFixes.length ? ` (+${r.physFixes.length} sửa tay)` : ''}</b></div>
-          <div class="kpi"><small>Thời gian AI giải</small><b class="ok">${fmtMs(r.totalMs)}</b></div>
+          <div class="kpi"><small>Thời gian tính</small><b class="ok">${fmtMs(r.totalMs)}</b></div>
         </div>`;
       let rows = '<div class="busy-steps">';
       for (let i = 0; i < 7; i++) {
@@ -489,6 +490,26 @@
     cube.setState(sol.states[p]); await fn();
   }
 
+  // ---- Chơi tự do: vuốt lên ô để xoay lớp ----
+  let sb = null, sbHist = [];
+  const inv = m => ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 1 ? 1 : 0);
+  function sbInfo() { $('sbInfo').textContent = sbHist.length ? `${sbHist.length} lượt xoay` : 'Vuốt lên một ô để xoay lớp · kéo vào vùng trống để xoay góc nhìn'; }
+  function initSandbox() {
+    if (!sb) {
+      sb = new Cube3D($('cv2')); sb.turnMode = true;
+      sb.onTurn = m => { sbHist.push(m); sb.animate(m, 170); buzz(); sbInfo(); };
+    }
+    sb.resize(); sbInfo();
+  }
+  function sbSet(s) { sbHist = []; sb.setState(s); sbInfo(); }
+  function sbScramble() {
+    let s = solvedCube(), last = -1;
+    for (let i = 0; i < 20; i++) { let m; do { m = Math.floor(Math.random() * 18); } while (((m / 3) | 0) === last); last = (m / 3) | 0; s = applyMove(s, m); }
+    sbSet(s);
+  }
+  function sbUndo() { if (!sb.anim && sbHist.length) { sb.animate(inv(sbHist.pop()), 170); sbInfo(); } }
+  function sbToSolver() { state = sb.state.slice(); warn.fill(0); cols = DEF.map(c => c.slice()); sol = null; isCameraRun = false; go(1); }
+
   let tt = 0;
   function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 5000); }
 
@@ -521,16 +542,20 @@
     $('bPlay').addEventListener('click', () => { buzz(); play(); });
     $('bNext').addEventListener('click', () => { buzz(); manual(fwd); });
     $('spd').addEventListener('input', e => { speed = +e.target.value; $('spdv').textContent = speed.toFixed(1) + 'x'; });
+    $('bSbUndo').addEventListener('click', () => { buzz(); sbUndo(); });
+    $('bSbScr').addEventListener('click', () => { buzz(); sbScramble(); });
+    $('bSbReset').addEventListener('click', () => { buzz(); sbSet(solvedCube()); });
+    $('bSbSolve').addEventListener('click', () => { buzz(); sbToSolver(); });
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
   (async () => {
     bind(); updPlay(); scanUI(); renderNet(); renderStats();
     try {
-      await solver.init(m => { $('badge').textContent = m; });
-      $('badge').textContent = 'Offline sẵn sàng ✓'; $('badge').className = 'badge ok';
+      await solver.init(m => { $('badge').textContent = m.replace('não AI', 'mô hình'); });
+      $('badge').textContent = 'Sẵn sàng · offline'; $('badge').className = 'badge ok';
     } catch (e) {
-      $('badge').textContent = 'Lỗi nạp AI'; $('badge').className = 'badge err';
+      $('badge').textContent = 'Lỗi nạp mô hình'; $('badge').className = 'badge err';
       toast('Không nạp được model ONNX: ' + e.message);
     }
     renderNet();
