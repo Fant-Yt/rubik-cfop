@@ -82,7 +82,22 @@
   </nav>
 </div>
 
-<div id="busy"><div class="spin"></div><div id="busyMsg"></div></div>
+<div id="busy">
+  <div class="busy-card">
+    <div class="busy-head">
+      <div class="spin"></div>
+      <div class="busy-title-wrap">
+        <b id="busyTitle">Đang giải Rubik (CFOP)...</b>
+        <div id="busySub">Đang khởi động...</div>
+      </div>
+      <div class="busy-time" id="busyTime">0.0s</div>
+    </div>
+    <div class="busy-bar"><div class="busy-fill" id="busyFill"></div></div>
+    <div class="busy-steps" id="busySteps"></div>
+    <div class="busy-detail" id="busyDetail">Đang chuẩn bị...</div>
+    <button id="bCancelSolve" class="busy-cancel">Hủy giải</button>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script src="./ort/ort.wasm.min.js"></script>
