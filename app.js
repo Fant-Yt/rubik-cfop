@@ -10,16 +10,36 @@
     '1. Cross (Chữ thập đáy)', '2. F2L - Cặp FL', '3. F2L - Cặp FR',
     '4. F2L - Cặp BL', '5. F2L - Cặp BR', '6. OLL (Mặt trên)', '7. PLL (Hoàn thiện)'
   ];
+  const STAT_KEY = 'rubik_cfop_stats_v1';
   const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
   const buzz = () => { try { navigator.vibrate && navigator.vibrate(15); } catch (e) {} };
+  const fmtMs = ms => ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)}s`;
 
   let cols = DEF.map(c => c.slice());
   let state = solvedCube(), warn = new Uint8Array(54), raw = Array(54).fill(null);
   const got = new Set();
   let step = 0, sel = 0, tab = 0, stream = null, track = null, torchOn = false, lastSample = 0;
+  let isCameraRun = false;
   const solver = new RubikCFOPSolver();
   let cube = null;
   let sol = null, p = 0, playing = false, token = 0, speed = 1;
+  let lastRunStat = null;
+
+  function loadAllStats() {
+    try {
+      const s = JSON.parse(localStorage.getItem(STAT_KEY) || 'null');
+      if (s && typeof s.solves === 'number') return s;
+    } catch (e) {}
+    return {
+      solves: 0, camSolves: 0, scrSolves: 0, physFixes: 0,
+      bestMoves: null, bestMs: null, sumMoves: 0, sumMs: 0,
+      sumCross: 0, sumF2L: 0, sumOLL: 0, sumPLL: 0,
+      stageMs: [0, 0, 0, 0, 0, 0, 0]
+    };
+  }
+  function saveAllStats(s) {
+    try { localStorage.setItem(STAT_KEY, JSON.stringify(s)); } catch (e) {}
+  }
 
   function lab(c) {
     let [r, g, b] = c.map(v => v / 255);
@@ -49,13 +69,14 @@
     document.querySelectorAll('.view').forEach((v, i) => v.classList.toggle('on', i === n));
     document.querySelectorAll('nav button').forEach((b, i) => {
       b.classList.toggle('on', i === n);
-      b.classList.toggle('dn', i < n || (i === 2 && !!sol && n !== 2));
+      b.classList.toggle('dn', i < 3 && (i < n || (i === 2 && !!sol && n !== 2)));
     });
     if (n === 1) renderNet();
     if (n === 2) {
       if (!cube) cube = new Cube3D($('cv'));
       cube.resize(); cube.setColors(cols.map(vivid)); updSol();
     }
+    if (n === 3) renderStats();
     buzz();
   }
 
@@ -129,6 +150,7 @@
     for (let i = 0; i < 9; i++) raw[f * 9 + i] = c[i];
     got.add(f);
     if (got.size === 6) {
+      isCameraRun = true;
       calibrate(); scanUI();
       setTimeout(() => go(1), 450);
       return;
@@ -188,6 +210,7 @@
       let m; do { m = Math.floor(Math.random() * 18); } while (((m / 3) | 0) === last);
       last = (m / 3) | 0; seq.push(MOVE_NAMES[m]); s = applyMove(s, m);
     }
+    isCameraRun = false;
     state = s; warn.fill(0); cols = DEF.map(c => c.slice()); sol = null;
     renderNet(); $('scr').textContent = 'Scramble: ' + seq.join(' ');
     buzz();
@@ -216,6 +239,7 @@
     cancelBtn.disabled = false;
     cancelBtn.onclick = () => { cancelBtn.disabled = true; $('busyDetail').textContent = 'Đang dừng...'; solver.abort(); };
 
+    const runStages = Array(7).fill(null);
     const t0 = performance.now();
     const timer = setInterval(() => {
       $('busyTime').textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's';
@@ -230,10 +254,12 @@
           $('busyDetail').textContent = ev.detail || '';
           if (row) { row.className = 'bstep run'; row.lastChild.textContent = '⟳ đang giải'; }
         } else if (ev.status === 'done') {
-          if (row) { row.className = 'bstep done'; row.lastChild.textContent = `✓ ${ev.moves} bước · ${(ev.ms / 1000).toFixed(1)}s`; }
+          runStages[ev.stage] = { moves: ev.moves, ms: ev.ms };
+          if (row) { row.className = 'bstep done'; row.lastChild.textContent = `✓ ${ev.moves} bước · ${fmtMs(ev.ms)}`; }
         }
       }, { allowPhysicalFix });
 
+      const totalMs = performance.now() - t0;
       const groups = [{ n: 'Cross', c: PH_COL.Cross, m: res.Cross }]
         .concat(res.F2L.map(x => ({ n: 'F2L-' + x.slot, c: PH_COL.F2L, m: x.moves })))
         .concat([{ n: 'OLL', c: PH_COL.OLL, m: res.OLL }, { n: 'PLL', c: PH_COL.PLL, m: res.PLL }]);
@@ -257,9 +283,41 @@
         phases.push({ name: 'Sửa tay', col: PH_COL.FIX, s: sIdx, e: steps.length });
       }
 
-      sol = { start: state.slice(), steps, states, phases, res, dt: ((performance.now() - t0) / 1000).toFixed(2) };
+      // Lưu thống kê ván hiện tại & cộng dồn All-Time
+      const fLen = res.F2L.reduce((a, b) => a + b.moves.length, 0);
+      const physCnt = res.physicalFixes ? res.physicalFixes.length : 0;
+      const legalMoves = steps.length - physCnt;
+      lastRunStat = {
+        stages: runStages,
+        crossMoves: res.Cross.length,
+        f2lMoves: fLen,
+        ollMoves: res.OLL.length,
+        pllMoves: res.PLL.length,
+        totalMoves: legalMoves,
+        physFixes: res.physicalFixes || [],
+        totalMs,
+        source: isCameraRun ? 'Camera thật' : 'Scramble mẫu'
+      };
+
+      const all = loadAllStats();
+      all.solves++;
+      if (isCameraRun) all.camSolves++; else all.scrSolves++;
+      if (physCnt > 0) all.physFixes++;
+      if (all.bestMoves === null || legalMoves < all.bestMoves) all.bestMoves = legalMoves;
+      if (all.bestMs === null || totalMs < all.bestMs) all.bestMs = totalMs;
+      all.sumMoves += legalMoves;
+      all.sumMs += totalMs;
+      all.sumCross += res.Cross.length;
+      all.sumF2L += fLen;
+      all.sumOLL += res.OLL.length;
+      all.sumPLL += res.PLL.length;
+      for (let i = 0; i < 7; i++) if (runStages[i]) all.stageMs[i] += runStages[i].ms;
+      saveAllStats(all);
+
+      sol = { start: state.slice(), steps, states, phases, res, dt: (totalMs / 1000).toFixed(2) };
       p = 0; playing = false; token++;
       renderSol();
+      renderStats();
       go(2);
       if (cube) cube.setState(states[0]);
       updSol();
@@ -276,6 +334,79 @@
     }
     clearInterval(timer);
     $('busy').classList.remove('on');
+  }
+
+  function renderStats() {
+    // 1. Statistic for this run
+    if (!lastRunStat) {
+      $('statRunTag').textContent = 'Chưa giải';
+      $('statRunBody').innerHTML = `<div class="empty" style="padding:18px 8px">Hãy giải một khối Rubik để xem chi tiết từng pha.</div>`;
+    } else {
+      const r = lastRunStat;
+      $('statRunTag').textContent = r.source;
+      const tot = Math.max(1, r.totalMoves);
+      const bar = `
+        <div class="sbar" title="Tỷ lệ số bước: Cross / F2L / OLL / PLL">
+          <i style="width:${r.crossMoves/tot*100}%;background:${PH_COL.Cross}"></i>
+          <i style="width:${r.f2lMoves/tot*100}%;background:${PH_COL.F2L}"></i>
+          <i style="width:${r.ollMoves/tot*100}%;background:${PH_COL.OLL}"></i>
+          <i style="width:${r.pllMoves/tot*100}%;background:${PH_COL.PLL}"></i>
+        </div>`;
+      const kpis = `
+        <div class="stat-kpis">
+          <div class="kpi"><small>Tổng số bước</small><b class="ac">${r.totalMoves} bước${r.physFixes.length ? ` (+${r.physFixes.length} sửa tay)` : ''}</b></div>
+          <div class="kpi"><small>Thời gian AI giải</small><b class="ok">${fmtMs(r.totalMs)}</b></div>
+        </div>`;
+      let rows = '<div class="busy-steps">';
+      for (let i = 0; i < 7; i++) {
+        const st = r.stages[i];
+        const info = st ? `✓ ${st.moves} bước · ${fmtMs(st.ms)}` : '—';
+        rows += `<div class="bstep done"><span>${STAGE_NAMES[i]}</span><span>${info}</span></div>`;
+      }
+      if (r.physFixes.length > 0) {
+        rows += `<div class="bstep" style="border-color:${PH_COL.FIX};color:${PH_COL.FIX}"><span>8. Sửa vật lý cuối bài</span><span>${r.physFixes.map(x => x.label).join(', ')}</span></div>`;
+      }
+      rows += '</div>';
+      $('statRunBody').innerHTML = kpis + bar + rows + `<div class="stat-note">Cross: ${r.crossMoves} · F2L: ${r.f2lMoves} · OLL: ${r.ollMoves} · PLL: ${r.pllMoves}</div>`;
+    }
+
+    // 2. Statistic All Time
+    const all = loadAllStats();
+    if (all.solves === 0) {
+      $('statAllBody').innerHTML = `<div class="empty" style="padding:16px 8px">Chưa có dữ liệu tích lũy.</div>`;
+    } else {
+      const n = all.solves;
+      const avgM = (all.sumMoves / n).toFixed(1);
+      const avgMs = all.sumMs / n;
+      const avgC = (all.sumCross / n).toFixed(1);
+      const avgF = (all.sumF2L / n).toFixed(1);
+      const avgO = (all.sumOLL / n).toFixed(1);
+      const avgP = (all.sumPLL / n).toFixed(1);
+      const totAvg = Math.max(1, all.sumMoves);
+
+      $('statAllBody').innerHTML = `
+        <div class="stat-kpis">
+          <div class="kpi"><small>Tổng số ván đã giải</small><b>${n} ván</b></div>
+          <div class="kpi"><small>Kỷ lục ít bước nhất (PB)</small><b class="wn">${all.bestMoves} bước</b></div>
+          <div class="kpi"><small>Số bước trung bình</small><b class="ac">${avgM} bước</b></div>
+          <div class="kpi"><small>Thời gian TB / Nhanh nhất</small><b class="ok">${fmtMs(avgMs)} / ${fmtMs(all.bestMs)}</b></div>
+        </div>
+        <div class="sbar">
+          <i style="width:${all.sumCross/totAvg*100}%;background:${PH_COL.Cross}"></i>
+          <i style="width:${all.sumF2L/totAvg*100}%;background:${PH_COL.F2L}"></i>
+          <i style="width:${all.sumOLL/totAvg*100}%;background:${PH_COL.OLL}"></i>
+          <i style="width:${all.sumPLL/totAvg*100}%;background:${PH_COL.PLL}"></i>
+        </div>
+        <div class="busy-steps">
+          <div class="bstep"><span>Trung bình Cross</span><span>${avgC} bước · ${fmtMs(all.stageMs[0]/n)}</span></div>
+          <div class="bstep"><span>Trung bình F2L (4 cặp)</span><span>${avgF} bước · ${fmtMs((all.stageMs[1]+all.stageMs[2]+all.stageMs[3]+all.stageMs[4])/n)}</span></div>
+          <div class="bstep"><span>Trung bình OLL</span><span>${avgO} bước · ${fmtMs(all.stageMs[5]/n)}</span></div>
+          <div class="bstep"><span>Trung bình PLL</span><span>${avgP} bước · ${fmtMs(all.stageMs[6]/n)}</span></div>
+          <div class="bstep"><span>Nguồn quét</span><span>${all.camSolves} Camera · ${all.scrSolves} Scramble</span></div>
+          <div class="bstep"><span>Số lần xử lý vặn góc/cạnh</span><span>${all.physFixes} lần</span></div>
+        </div>
+      `;
+    }
   }
 
   const SYM = ['↻', '↻²', '↺'], DES = ['chiều kim đồng hồ', 'xoay 180°', 'ngược chiều kim đồng hồ'];
@@ -376,6 +507,13 @@
     $('pal').addEventListener('click', e => { const d = e.target.closest('[data-c]'); if (d) { sel = +d.dataset.c; buzz(); renderNet(); } });
     $('bScr').addEventListener('click', scramble);
     $('bSolve').addEventListener('click', () => doSolve(false));
+    $('bResetStats').addEventListener('click', () => {
+      if (confirm('Xóa toàn bộ lịch sử thống kê All-Time trên thiết bị này?')) {
+        localStorage.removeItem(STAT_KEY);
+        renderStats();
+        buzz();
+      }
+    });
     $('phases').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) { buzz(); jump(sol.phases[+d.dataset.i].s); } });
     $('chips').addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) { buzz(); jump(+d.dataset.i); } });
     $('bHome').addEventListener('click', () => { buzz(); jump(0); });
@@ -387,7 +525,7 @@
   }
 
   (async () => {
-    bind(); updPlay(); scanUI(); renderNet();
+    bind(); updPlay(); scanUI(); renderNet(); renderStats();
     try {
       await solver.init(m => { $('badge').textContent = m; });
       $('badge').textContent = 'Offline sẵn sàng ✓'; $('badge').className = 'badge ok';
