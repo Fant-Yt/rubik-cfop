@@ -14,10 +14,7 @@ const ASSETS = [
   './ort/ort-wasm-simd-threaded.mjs',
   './ort/ort-wasm-simd-threaded.wasm',
   './models/cross.onnx',
-  './models/f2l_0.onnx',
-  './models/f2l_1.onnx',
-  './models/f2l_2.onnx',
-  './models/f2l_3.onnx',
+  './models/f2l_seq.onnx',
   './models/oll.onnx',
   './models/pll.onnx'
 ];
