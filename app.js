@@ -7,6 +7,15 @@
   // [trên, dưới, trái, phải] của từng mặt khi quét
   const NB = { 2:[0,1,4,5], 5:[0,1,2,3], 3:[0,1,5,4], 4:[0,1,3,2], 0:[3,2,4,5], 1:[2,3,4,5] };
   const PH_COL = { Cross:'#22d3ee', F2L:'#818cf8', OLL:'#fbbf24', PLL:'#34d399' };
+  const STAGE_NAMES = [
+    '1. Cross (Chữ thập đáy)',
+    '2. F2L - Cặp FL',
+    '3. F2L - Cặp FR',
+    '4. F2L - Cặp BL',
+    '5. F2L - Cặp BR',
+    '6. OLL (Mặt trên)',
+    '7. PLL (Hoàn thiện)'
+  ];
   const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
   const buzz = () => { try { navigator.vibrate && navigator.vibrate(15); } catch (e) {} };
 
@@ -17,7 +26,7 @@
   const solver = new RubikCFOPSolver();
   let cube = null;
   // Lời giải
-  let sol = null; // { start, mv:[], states:[], phases:[{name,col,s,e}], total }
+  let sol = null;
   let p = 0, playing = false, token = 0, speed = 1;
 
   /* ---------- Tiện ích màu ---------- */
@@ -25,12 +34,14 @@
     let [r, g, b] = c.map(v => v / 255);
     const f = v => v > 0.04045 ? Math.pow((v + 0.055) / 1.055, 2.4) : v / 12.92;
     r = f(r); g = f(g); b = f(b);
-    const x = (r*0.4124 + g*0.3576 + b*0.1805) / 0.95047, y = r*0.2126 + g*0.7152 + b*0.0722, z = (r*0.0193 + g*0.1192 + b*0.9505) / 1.08883;
+    const x = (r*0.4124 + g*0.3576 + b*0.1805) / 0.95047;
+    const y = r*0.2126 + g*0.7152 + b*0.0722;
+    const z = (r*0.0193 + g*0.1192 + b*0.9505) / 1.08883;
     const t = v => v > 0.008856 ? Math.cbrt(v) : 7.787*v + 16/116;
     const fx = t(x), fy = t(y), fz = t(z);
     return [116*fy - 16, 500*(fx - fy), 200*(fy - fz)];
   }
-  function vivid(c) { // làm sạch màu camera cho mô hình 3D
+  function vivid(c) {
     const r = c[0]/255, g = c[1]/255, b = c[2]/255, mx = Math.max(r,g,b), mn = Math.min(r,g,b), d = mx - mn;
     const l = (mx + mn) / 2, s = d === 0 ? 0 : d / (1 - Math.abs(2*l - 1));
     if (s < 0.28 && l > 0.5) return '#f5f5f5';
@@ -51,7 +62,12 @@
       b.classList.toggle('dn', i < n || (i === 2 && !!sol && n !== 2));
     });
     if (n === 1) renderNet();
-    if (n === 2) { if (!cube) cube = new Cube3D($('cv')); cube.resize(); cube.setColors(cols.map(vivid)); updSol(); }
+    if (n === 2) {
+      if (!cube) cube = new Cube3D($('cv'));
+      cube.resize();
+      cube.setColors(cols.map(vivid));
+      updSol();
+    }
     buzz();
   }
 
@@ -163,7 +179,7 @@
   }
 
   /* ---------- Kiểm tra & sửa màu ---------- */
-  const POS = { 0:[4,1], 4:[1,4], 2:[4,4], 5:[7,4], 3:[10,4], 1:[4,7] }; // [cột, hàng] trong lưới 12x9
+  const POS = { 0:[4,1], 4:[1,4], 2:[4,4], 5:[7,4], 3:[10,4], 1:[4,7] };
   function renderNet() {
     let h = '';
     for (const f of [0,4,2,5,3,1]) {
@@ -196,13 +212,48 @@
     buzz();
   }
 
-  /* ---------- Giải ---------- */
+  /* ---------- Giải CFOP kèm bảng tiến độ trực tiếp ---------- */
   async function doSolve() {
-    buzz(); sol = null; $('busyMsg').textContent = 'Đang chuẩn bị...'; $('busy').classList.add('on');
-    await new Promise(r => setTimeout(r, 60));
+    buzz(); sol = null;
+    $('busyTitle').textContent = 'Đang giải Rubik (CFOP)...';
+    $('busySub').textContent = 'Khởi động...';
+    $('busyTime').textContent = '0.0s';
+    $('busyFill').style.width = '2%';
+    $('busyDetail').textContent = 'Đang chuẩn bị mạng nơ-ron...';
+    $('busySteps').innerHTML = STAGE_NAMES.map((n, i) => `<div class="bstep" id="bs_${i}"><span>${n}</span><span>○ chờ</span></div>`).join('');
+    $('busy').classList.add('on');
+
+    const cancelBtn = $('bCancelSolve');
+    cancelBtn.disabled = false;
+    cancelBtn.onclick = () => {
+      cancelBtn.disabled = true;
+      $('busyDetail').textContent = 'Đang dừng...';
+      solver.abort();
+    };
+
     const t0 = performance.now();
+    const timer = setInterval(() => {
+      $('busyTime').textContent = ((performance.now() - t0) / 1000).toFixed(1) + 's';
+    }, 100);
+
     try {
-      const res = await solver.solveFullCFOP(state, m => { $('busyMsg').textContent = m; });
+      const res = await solver.solveFullCFOP(state, ev => {
+        if (ev.pct !== undefined) $('busyFill').style.width = ev.pct + '%';
+        const row = $('bs_' + ev.stage);
+        if (ev.status === 'run') {
+          $('busySub').textContent = STAGE_NAMES[ev.stage];
+          $('busyDetail').textContent = ev.detail || '';
+          if (row) { row.className = 'bstep run'; row.lastChild.textContent = '⟳ đang giải'; }
+        } else if (ev.status === 'prog') {
+          $('busyDetail').textContent = ev.detail || '';
+        } else if (ev.status === 'done') {
+          if (row) {
+            row.className = 'bstep done';
+            row.lastChild.textContent = `✓ ${ev.moves} bước · ${(ev.ms / 1000).toFixed(1)}s`;
+          }
+        }
+      });
+
       const groups = [{ n: 'Cross', c: PH_COL.Cross, m: res.Cross }]
         .concat(res.F2L.map(x => ({ n: 'F2L-' + x.slot, c: PH_COL.F2L, m: x.moves })))
         .concat([{ n: 'OLL', c: PH_COL.OLL, m: res.OLL }, { n: 'PLL', c: PH_COL.PLL, m: res.PLL }]);
@@ -214,22 +265,29 @@
       }
       const states = [state.slice()];
       for (let k = 0; k < mv.length; k++) states.push(applyMove(states[k], mv[k]));
-      sol = { start: state.slice(), mv, states, phases, chipCol, dt: ((performance.now() - t0) / 1000).toFixed(2) };
+      sol = { start: state.slice(), mv, states, phases, chipCol, res, dt: ((performance.now() - t0) / 1000).toFixed(2) };
       p = 0; playing = false; token++;
       renderSol();
       go(2);
       if (cube) cube.setState(states[0]);
       updSol();
-    } catch (e) { toast(e.message); }
-    $('busy').classList.remove('on');
+    } catch (e) {
+      toast(e.message === 'CANCELLED' ? 'Đã hủy quá trình giải.' : e.message);
+    } finally {
+      clearInterval(timer);
+      $('busy').classList.remove('on');
+    }
   }
+
   const SYM = ['↻', '↻²', '↺'], DES = ['chiều kim đồng hồ', 'xoay 180°', 'ngược chiều kim đồng hồ'];
   function renderSol() {
     $('solEmpty').style.display = 'none'; $('solBody').style.display = '';
     $('phases').innerHTML = sol.phases.map((ph, i) => `<div data-i="${i}" style="--c:${ph.col}" class="${ph.e === ph.s ? 'skip' : ''}">${ph.name}<small>${ph.e - ph.s ? ph.e - ph.s + ' bước' : 'Bỏ qua'}</small></div>`).join('');
     $('chips').innerHTML = sol.mv.map((m, i) => `<span data-i="${i}" style="--c:${sol.chipCol[i]}">${MOVE_NAMES[m]}</span>`).join('');
-    $('info').innerHTML = `<span>Tổng ${sol.mv.length} bước</span><span>AI giải trong ${sol.dt}s (offline)</span>`;
+    const fLen = sol.res.F2L.reduce((a, b) => a + b.moves.length, 0);
+    $('info').innerHTML = `<span>C:${sol.res.Cross.length} · F:${fLen} · O:${sol.res.OLL.length} · P:${sol.res.PLL.length} → <b>${sol.mv.length} bước</b></span><span>${sol.dt}s (offline)</span>`;
   }
+
   function updSol() {
     if (!sol) return;
     const N = sol.mv.length;
