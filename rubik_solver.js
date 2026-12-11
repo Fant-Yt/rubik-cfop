@@ -1,4 +1,4 @@
-// Bộ giải Rubik 3x3 CFOP chạy 100% Offline trên trình duyệt bằng ONNX Runtime Web
+// Bộ giải Rubik 3x3 CFOP chạy 100% Offline trên trình duyệt bằng ONNX Runtime Web (Bản Tối Ưu Tốc Độ)
 const ORT_BASE = new URL('./ort/', window.location.href).href;
 ort.env.wasm.wasmPaths = {
   mjs: ORT_BASE + 'ort-wasm-simd-threaded.mjs',
@@ -74,7 +74,7 @@ function applySequence(state, moveIndices) {
   return s;
 }
 function isSolved(s) {
-  for (let i = 0; i < 54; i++) if (s[i] !== Math.floor(i / 9)) return false;
+  for (let i = 0; i < 54; i++) if (s[i] !== ((i / 9) | 0)) return false;
   return true;
 }
 function isCrossSolved(s) {
@@ -91,9 +91,14 @@ function isF2LStageSolved(s, stageK) {
   return true;
 }
 function stateKey(s) {
-  let k = '';
-  for (let i = 0; i < 54; i++) k += s[i];
-  return k;
+  return String.fromCharCode(
+    s[0],s[1],s[2],s[3],s[4],s[5],s[6],s[7],s[8],
+    s[9],s[10],s[11],s[12],s[13],s[14],s[15],s[16],s[17],
+    s[18],s[19],s[20],s[21],s[22],s[23],s[24],s[25],s[26],
+    s[27],s[28],s[29],s[30],s[31],s[32],s[33],s[34],s[35],
+    s[36],s[37],s[38],s[39],s[40],s[41],s[42],s[43],s[44],
+    s[45],s[46],s[47],s[48],s[49],s[50],s[51],s[52],s[53]
+  );
 }
 
 function encodeCrossBatch(states) {
@@ -205,15 +210,17 @@ class RubikCFOPSolver {
     this.ready = true;
   }
 
-  async solveCross(startState, beamWidth = 100, maxSteps = 10) {
+  async solveCross(startState, beamWidth = 48, maxSteps = 10) {
     if (isCrossSolved(startState)) return [];
     let beam = [{ s: startState, path: [] }];
     for (let step = 0; step < maxSteps; step++) {
       const cands = [], candStates = [];
       for (const node of beam) {
-        const lastFace = node.path.length ? Math.floor(node.path[node.path.length - 1] / 3) : -1;
+        const lastFace = node.path.length ? ((node.path[node.path.length - 1] / 3) | 0) : -1;
         for (let m = 0; m < 18; m++) {
-          if (Math.floor(m / 3) === lastFace) continue;
+          const f = (m / 3) | 0;
+          if (f === lastFace) continue;
+          if ((lastFace & 1) === 1 && f === lastFace - 1) continue;
           const ns = applyMove(node.s, m);
           const newPath = node.path.concat(m);
           if (isCrossSolved(ns)) return newPath;
@@ -230,25 +237,30 @@ class RubikCFOPSolver {
     return null;
   }
 
-  async solveF2LPair(startState, stageK, maxIters = 250, popBatch = 48, weight = 0.4) {
+  async solveF2LPair(startState, stageK, maxIters = 100, popBatch = 12, weight = 0.15, maxMs = 6000) {
     if (isF2LStageSolved(startState, stageK)) return [];
     const sess = this.sessions[`f2l_${stageK}`];
     const visited = new Set([stateKey(startState)]);
     const h0Res = await sess.run({ input: new ort.Tensor('float32', encodeF2LBatch([startState], stageK), [1, 336]) });
     const pq = new MinHeap();
     pq.push({ f: h0Res.output.data[0], g: 0, s: startState, path: [] });
+    const deadline = performance.now() + maxMs;
 
     for (let it = 0; it < maxIters; it++) {
       if (pq.size === 0) break;
+      if ((it & 7) === 7 && performance.now() > deadline) break;
+
       const batchNodes = [];
       const nPop = Math.min(popBatch, pq.size);
       for (let p = 0; p < nPop; p++) batchNodes.push(pq.pop());
 
       const candStates = [], candMeta = [];
       for (const node of batchNodes) {
-        const lastFace = node.path.length ? Math.floor(node.path[node.path.length - 1] / 3) : -1;
+        const lastFace = node.path.length ? ((node.path[node.path.length - 1] / 3) | 0) : -1;
         for (let m = 0; m < 18; m++) {
-          if (Math.floor(m / 3) === lastFace) continue;
+          const f = (m / 3) | 0;
+          if (f === lastFace) continue;
+          if ((lastFace & 1) === 1 && f === lastFace - 1) continue;
           const ns = applyMove(node.s, m);
           const newPath = node.path.concat(m);
           if (isF2LStageSolved(ns, stageK)) return newPath;
@@ -293,15 +305,18 @@ class RubikCFOPSolver {
     const out = { Cross: [], F2L: [], OLL: [], PLL: [] };
 
     if (onStep) onStep("Đang giải Cross...");
-    const crossIdx = await this.solveCross(s, 100, 10);
+    let crossIdx = await this.solveCross(s, 48, 10);
+    if (!crossIdx) crossIdx = await this.solveCross(s, 100, 10);
     if (!crossIdx) throw new Error("Không giải được Cross (kiểm tra lại màu đã quét!).");
     s = applySequence(s, crossIdx);
     out.Cross = crossIdx.map(i => MOVE_NAMES[i]);
 
     for (let k = 0; k < 4; k++) {
       if (onStep) onStep(`Đang giải F2L cặp ${k+1}/4 (${F2L_SLOTS[k].name})...`);
-      let pm = await this.solveF2LPair(s, k, 250, 48, 0.4);
-      if (!pm) pm = await this.solveF2LPair(s, k, 800, 64, 0.25);
+      // Lượt 1: Siêu tốc (đâm thẳng, ~0.3-1s) -> Lượt 2: Rộng hơn -> Lượt 3: Dự phòng sâu (có giới hạn 8s)
+      let pm = await this.solveF2LPair(s, k, 90, 12, 0.15, 4000);
+      if (!pm) pm = await this.solveF2LPair(s, k, 180, 24, 0.25, 6000);
+      if (!pm) pm = await this.solveF2LPair(s, k, 280, 32, 0.35, 8000);
       if (!pm) throw new Error(`Không giải được F2L-${F2L_SLOTS[k].name}. Hãy kiểm tra xem có quét nhầm góc/cạnh nào không!`);
       s = applySequence(s, pm);
       out.F2L.push({ slot: F2L_SLOTS[k].name, moves: pm.map(i => MOVE_NAMES[i]) });
