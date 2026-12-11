@@ -1,4 +1,4 @@
-// Bộ giải Rubik 3x3 CFOP Offline (Cross + F2LSeqNet + OLLSeqNet + PLLSeqNet + Kiểm tra vật lý từng viên)
+// Bộ giải Rubik 3x3 CFOP Offline (Cross + F2LSeqNet + OLL + PLL + Xử lý vặn góc/lật cạnh tới bước cuối)
 const ORT_BASE = new URL('./ort/', window.location.href).href;
 ort.env.wasm.wasmPaths = {
   mjs: ORT_BASE + 'ort-wasm-simd-threaded.mjs',
@@ -48,7 +48,6 @@ const CORNER_TRIPLETS = [
   [6, 18, 38], [8, 20, 45], [0, 29, 36], [2, 27, 47],
   [9, 24, 44], [11, 26, 51], [15, 35, 42], [17, 33, 53],
 ];
-// 8 góc theo đúng chiều kim đồng hồ (nhìn từ ngoài vào) để kiểm tra hợp lệ vật lý
 const CORNER_CW = [
   [6, 18, 38], [8, 45, 20], [0, 36, 29], [2, 27, 47],
   [9, 44, 24], [11, 26, 51], [15, 35, 42], [17, 53, 33],
@@ -100,7 +99,6 @@ function isF2LStageSolved(s, stageK) {
   }
   return true;
 }
-
 function permParity(arr) {
   let inv = 0;
   for (let i = 0; i < arr.length; i++)
@@ -108,15 +106,24 @@ function permParity(arr) {
       if (arr[i] > arr[j]) inv++;
   return inv & 1;
 }
+function twistCornerCW(s, pos, steps) {
+  const [p0, p1, p2] = CORNER_CW[pos];
+  for (let k = 0; k < steps; k++) {
+    const tmp = s[p2]; s[p2] = s[p1]; s[p1] = s[p0]; s[p0] = tmp;
+  }
+}
+function flipEdge(s, pos) {
+  const [a, b] = EDGE_PAIRS[pos];
+  const tmp = s[a]; s[a] = s[b]; s[b] = tmp;
+}
 
-function validateCubeState(s) {
+function inspectCubeState(s) {
   const cnt = [0,0,0,0,0,0];
   for (let i = 0; i < 54; i++) cnt[s[i]]++;
-  if (!cnt.every(x => x === 9)) throw new Error("Số lượng màu chưa đủ 9/9.");
+  if (!cnt.every(x => x === 9)) return { ok: false, fixable: false, reason: "Số lượng màu chưa đủ 9/9." };
 
-  // Kiểm tra 12 cạnh
   const ePerm = [], eSeen = new Set();
-  let eoSum = 0;
+  let eoSum = 0, ufPos = 0;
   for (let i = 0; i < 12; i++) {
     const a = s[EDGE_PAIRS[i][0]], b = s[EDGE_PAIRS[i][1]];
     let id = -1, ori = 0;
@@ -126,17 +133,14 @@ function validateCubeState(s) {
       if (a === v1 && b === v0) { id = j; ori = 1; break; }
     }
     if (id === -1 || eSeen.has(id)) {
-      throw new Error(`Lỗi quét ở viên cạnh ${EDGE_NAMES[i]}: bộ màu không tồn tại hoặc bị trùng (hay gặp khi nhầm Cam/Đỏ hoặc xoay lệch mặt U/D).`);
+      return { ok: false, fixable: false, reason: `Lỗi quét ở viên cạnh ${EDGE_NAMES[i]}: bộ màu không tồn tại hoặc bị trùng.` };
     }
+    if (id === 0) ufPos = i;
     eSeen.add(id); ePerm.push(id); eoSum += ori;
   }
-  if ((eoSum % 2) !== 0) {
-    throw new Error("Lỗi hướng cạnh (Edge Flip): có 1 viên cạnh bị lật ngược hoặc quét nhầm 2 màu cạnh nhau!");
-  }
 
-  // Kiểm tra 8 góc
   const cPerm = [], cSeen = new Set();
-  let coSum = 0;
+  let coSum = 0, ufrPos = 1;
   for (let i = 0; i < 8; i++) {
     const a = s[CORNER_CW[i][0]], b = s[CORNER_CW[i][1]], c = s[CORNER_CW[i][2]];
     let id = -1, ori = 0;
@@ -147,16 +151,26 @@ function validateCubeState(s) {
       if (c===t0 && a===t1 && b===t2) { id = j; ori = 2; break; }
     }
     if (id === -1 || cSeen.has(id)) {
-      throw new Error(`Lỗi quét ở viên góc ${CORNER_CW_NAMES[i]}: sai vị trí/thứ tự màu (kiểm tra lại hướng cầm mặt U/D lúc chụp hoặc màu Cam/Đỏ).`);
+      return { ok: false, fixable: false, reason: `Lỗi quét ở viên góc ${CORNER_CW_NAMES[i]}: sai bộ màu hoặc sai chiều mặt U/D.` };
     }
+    if (id === 1) ufrPos = i; // Góc UFR đích
     cSeen.add(id); cPerm.push(id); coSum += ori;
   }
-  if ((coSum % 3) !== 0) {
-    throw new Error("Lỗi hướng góc (Corner Twist): có góc bị xoắn lệch hoặc quét nhầm màu trên góc!");
-  }
+
   if (permParity(cPerm) !== permParity(ePerm)) {
-    throw new Error("Lỗi chẵn lẻ (Parity): có 2 ô bị quét đổi chỗ cho nhau (hoặc mặt U/D bị xoay lệch 90° khi quét)!");
+    return { ok: false, fixable: false, reason: "Lỗi chẵn lẻ (Parity): có 2 ô bị quét đổi chỗ cho nhau (hoặc mặt U/D bị xoay lệch 90°)." };
   }
+
+  const coRem = coSum % 3, eoRem = eoSum % 2;
+  if (coRem === 0 && eoRem === 0) return { ok: true };
+
+  const msgs = [];
+  if (coRem !== 0) msgs.push("góc bị vặn lệch 120°");
+  if (eoRem !== 0) msgs.push("cạnh bị lắp ngược chiều");
+  return {
+    ok: false, fixable: true, coRem, eoRem, ufrPos, ufPos,
+    reason: `Khối Rubik có đủ bộ màu hợp lệ nhưng đang có ${msgs.join(' và ')} (hoặc bạn vừa quét nhầm 1 ô màu). Bạn muốn sửa màu hay để AI giải tới cuối rồi chỉ chỗ vặn lại?`
+  };
 }
 
 function encodeCrossBatch(states) {
@@ -180,7 +194,6 @@ function encodeF2LSeq(s, stageK) {
   const slot = F2L_SLOTS[stageK];
   const [c0, c1, c2] = slot.cCol;
   const [e0, e1] = slot.eCol;
-
   for (let c = 0; c < 8; c++) {
     const tri = CORNER_TRIPLETS[c];
     const k0 = s[tri[0]], k1 = s[tri[1]], k2 = s[tri[2]];
@@ -280,12 +293,27 @@ class RubikCFOPSolver {
     return moves;
   }
 
-  async solveFullCFOP(startState, onProgress) {
+  async solveFullCFOP(startState, onProgress, options = {}) {
     this.aborted = false;
-    validateCubeState(startState);
+    const inspect = inspectCubeState(startState);
+    if (!inspect.ok) {
+      if (!inspect.fixable) throw new Error(inspect.reason);
+      if (!options.allowPhysicalFix) {
+        const err = new Error(inspect.reason);
+        err.code = 'FIXABLE_PHYSICAL';
+        err.inspect = inspect;
+        throw err;
+      }
+    }
 
+    // Nếu cho phép vặn góc ở cuối: tạm sửa ảo viên UFR / UF trong RAM để giải bình thường
     let s = startState.slice();
-    const out = { Cross: [], F2L: [], OLL: [], PLL: [] };
+    if (!inspect.ok && inspect.fixable) {
+      if (inspect.coRem !== 0) twistCornerCW(s, inspect.ufrPos, (3 - inspect.coRem) % 3);
+      if (inspect.eoRem !== 0) flipEdge(s, inspect.ufPos);
+    }
+
+    const out = { Cross: [], F2L: [], OLL: [], PLL: [], physicalFixes: [] };
     const emit = (ev) => { if (onProgress) onProgress(ev); };
     const yieldUI = () => new Promise(r => setTimeout(r, 10));
 
@@ -300,7 +328,7 @@ class RubikCFOPSolver {
     out.Cross = crossIdx.map(i => MOVE_NAMES[i]);
     emit({ stage: 0, status: 'done', pct: 30, moves: out.Cross.length, ms: performance.now() - ts });
 
-    // 1..4. F2L bằng F2LSeqNet (siêu tốc, không cần tìm kiếm A*)
+    // 1..4. F2L (F2LSeqNet)
     for (let k = 0; k < 4; k++) {
       const stageId = k + 1;
       emit({ stage: stageId, status: 'run', pct: 30 + k * 14, detail: `Đang giải F2L-${F2L_SLOTS[k].name}...` });
@@ -308,9 +336,7 @@ class RubikCFOPSolver {
       ts = performance.now();
       const pm = await this.predictSeq(this.sessions.f2l_seq, encodeF2LSeq(s, k), 76, 13);
       s = applySequence(s, pm);
-      if (!isF2LStageSolved(s, k)) {
-        throw new Error(`F2L-${F2L_SLOTS[k].name} chưa khớp (kiểm tra lại thế quét).`);
-      }
+      if (!isF2LStageSolved(s, k)) throw new Error(`F2L-${F2L_SLOTS[k].name} chưa khớp.`);
       const mNames = pm.map(i => MOVE_NAMES[i]);
       out.F2L.push({ slot: F2L_SLOTS[k].name, moves: mNames });
       emit({ stage: stageId, status: 'done', pct: 30 + (k + 1) * 14, moves: mNames.length, ms: performance.now() - ts });
@@ -334,8 +360,38 @@ class RubikCFOPSolver {
     out.PLL = pllIdx.map(i => MOVE_NAMES[i]);
     emit({ stage: 6, status: 'done', pct: 100, moves: out.PLL.length, ms: performance.now() - ts });
 
-    if (!isSolved(s)) {
-      throw new Error("Tầng cuối chưa khớp hoàn chỉnh!");
+    if (!isSolved(s)) throw new Error("Tầng cuối chưa khớp hoàn chỉnh!");
+
+    // Áp dụng toàn bộ chuỗi xoay lên khối THẬT để xác định chính xác chiều cần vặn lại ở bước cuối
+    if (!inspect.ok && inspect.fixable) {
+      const allMoves = out.Cross.concat(...out.F2L.map(x => x.moves), out.OLL, out.PLL).map(nm => MOVE_NAMES.indexOf(nm));
+      let realEnd = applySequence(startState, allMoves);
+
+      // Kiểm tra góc UFR (index CW = [8, 45, 20])
+      if (realEnd[45] === 0) {
+        twistCornerCW(realEnd, 1, 2); // UFR đang lệch CW -> vặn CCW để trả về
+        out.physicalFixes.push({
+          label: 'UFR ↺', sym: '↺',
+          desc: 'Dùng tay vặn góc UFR (trên-trước-phải) ngược chiều kim đồng hồ 120°',
+          afterState: realEnd.slice()
+        });
+      } else if (realEnd[20] === 0) {
+        twistCornerCW(realEnd, 1, 1); // UFR đang lệch CCW -> vặn CW để trả về
+        out.physicalFixes.push({
+          label: 'UFR ↻', sym: '↻',
+          desc: 'Dùng tay vặn góc UFR (trên-trước-phải) theo chiều kim đồng hồ 120°',
+          afterState: realEnd.slice()
+        });
+      }
+      // Kiểm tra cạnh UF ([7, 19])
+      if (realEnd[7] !== 0) {
+        flipEdge(realEnd, 0);
+        out.physicalFixes.push({
+          label: 'Lật UF', sym: '⇄',
+          desc: 'Tháo và lắp đảo ngược viên cạnh UF (trên-trước)',
+          afterState: realEnd.slice()
+        });
+      }
     }
     return out;
   }
