@@ -1,4 +1,4 @@
-// Bộ giải Rubik 3x3 CFOP chạy 100% Offline trên trình duyệt bằng ONNX Runtime Web
+// Bộ giải Rubik 3x3 CFOP Offline (Cross + F2LSeqNet + OLLSeqNet + PLLSeqNet + Kiểm tra vật lý từng viên)
 const ORT_BASE = new URL('./ort/', window.location.href).href;
 ort.env.wasm.wasmPaths = {
   mjs: ORT_BASE + 'ort-wasm-simd-threaded.mjs',
@@ -48,6 +48,16 @@ const CORNER_TRIPLETS = [
   [6, 18, 38], [8, 20, 45], [0, 29, 36], [2, 27, 47],
   [9, 24, 44], [11, 26, 51], [15, 35, 42], [17, 33, 53],
 ];
+// 8 góc theo đúng chiều kim đồng hồ (nhìn từ ngoài vào) để kiểm tra hợp lệ vật lý
+const CORNER_CW = [
+  [6, 18, 38], [8, 45, 20], [0, 36, 29], [2, 27, 47],
+  [9, 44, 24], [11, 26, 51], [15, 35, 42], [17, 53, 33],
+];
+const CORNER_CW_NAMES = ["UFL", "UFR", "UBL", "UBR", "DFL", "DFR", "DBL", "DBR"];
+const CORNER_CW_COLS  = [[0,2,4],[0,5,2],[0,4,3],[0,3,5],[1,4,2],[1,2,5],[1,3,4],[1,5,3]];
+const EDGE_NAMES      = ["UF","UR","UB","UL","DF","DR","DB","DL","FR","FL","BR","BL"];
+const EDGE_VALID_COLS = [[0,2],[0,5],[0,3],[0,4],[1,2],[1,5],[1,3],[1,4],[2,5],[2,4],[3,5],[3,4]];
+
 const F2L_SLOTS = [
   { name: "FL", cIdx: [9, 24, 44],  cCol: [1, 2, 4], eIdx: [21, 41], eCol: [2, 4] },
   { name: "FR", cIdx: [11, 26, 51], cCol: [1, 2, 5], eIdx: [23, 48], eCol: [2, 5] },
@@ -90,15 +100,63 @@ function isF2LStageSolved(s, stageK) {
   }
   return true;
 }
-function stateKey(s) {
-  return String.fromCharCode(
-    s[0],s[1],s[2],s[3],s[4],s[5],s[6],s[7],s[8],
-    s[9],s[10],s[11],s[12],s[13],s[14],s[15],s[16],s[17],
-    s[18],s[19],s[20],s[21],s[22],s[23],s[24],s[25],s[26],
-    s[27],s[28],s[29],s[30],s[31],s[32],s[33],s[34],s[35],
-    s[36],s[37],s[38],s[39],s[40],s[41],s[42],s[43],s[44],
-    s[45],s[46],s[47],s[48],s[49],s[50],s[51],s[52],s[53]
-  );
+
+function permParity(arr) {
+  let inv = 0;
+  for (let i = 0; i < arr.length; i++)
+    for (let j = i + 1; j < arr.length; j++)
+      if (arr[i] > arr[j]) inv++;
+  return inv & 1;
+}
+
+function validateCubeState(s) {
+  const cnt = [0,0,0,0,0,0];
+  for (let i = 0; i < 54; i++) cnt[s[i]]++;
+  if (!cnt.every(x => x === 9)) throw new Error("Số lượng màu chưa đủ 9/9.");
+
+  // Kiểm tra 12 cạnh
+  const ePerm = [], eSeen = new Set();
+  let eoSum = 0;
+  for (let i = 0; i < 12; i++) {
+    const a = s[EDGE_PAIRS[i][0]], b = s[EDGE_PAIRS[i][1]];
+    let id = -1, ori = 0;
+    for (let j = 0; j < 12; j++) {
+      const [v0, v1] = EDGE_VALID_COLS[j];
+      if (a === v0 && b === v1) { id = j; ori = 0; break; }
+      if (a === v1 && b === v0) { id = j; ori = 1; break; }
+    }
+    if (id === -1 || eSeen.has(id)) {
+      throw new Error(`Lỗi quét ở viên cạnh ${EDGE_NAMES[i]}: bộ màu không tồn tại hoặc bị trùng (hay gặp khi nhầm Cam/Đỏ hoặc xoay lệch mặt U/D).`);
+    }
+    eSeen.add(id); ePerm.push(id); eoSum += ori;
+  }
+  if ((eoSum % 2) !== 0) {
+    throw new Error("Lỗi hướng cạnh (Edge Flip): có 1 viên cạnh bị lật ngược hoặc quét nhầm 2 màu cạnh nhau!");
+  }
+
+  // Kiểm tra 8 góc
+  const cPerm = [], cSeen = new Set();
+  let coSum = 0;
+  for (let i = 0; i < 8; i++) {
+    const a = s[CORNER_CW[i][0]], b = s[CORNER_CW[i][1]], c = s[CORNER_CW[i][2]];
+    let id = -1, ori = 0;
+    for (let j = 0; j < 8; j++) {
+      const [t0, t1, t2] = CORNER_CW_COLS[j];
+      if (a===t0 && b===t1 && c===t2) { id = j; ori = 0; break; }
+      if (b===t0 && c===t1 && a===t2) { id = j; ori = 1; break; }
+      if (c===t0 && a===t1 && b===t2) { id = j; ori = 2; break; }
+    }
+    if (id === -1 || cSeen.has(id)) {
+      throw new Error(`Lỗi quét ở viên góc ${CORNER_CW_NAMES[i]}: sai vị trí/thứ tự màu (kiểm tra lại hướng cầm mặt U/D lúc chụp hoặc màu Cam/Đỏ).`);
+    }
+    cSeen.add(id); cPerm.push(id); coSum += ori;
+  }
+  if ((coSum % 3) !== 0) {
+    throw new Error("Lỗi hướng góc (Corner Twist): có góc bị xoắn lệch hoặc quét nhầm màu trên góc!");
+  }
+  if (permParity(cPerm) !== permParity(ePerm)) {
+    throw new Error("Lỗi chẵn lẻ (Parity): có 2 ô bị quét đổi chỗ cho nhau (hoặc mặt U/D bị xoay lệch 90° khi quét)!");
+  }
 }
 
 function encodeCrossBatch(states) {
@@ -116,35 +174,32 @@ function encodeCrossBatch(states) {
   return out;
 }
 
-function encodeF2LBatch(states, stageK) {
-  const bsz = states.length;
-  const out = new Float32Array(bsz * 336);
-  for (let b = 0; b < bsz; b++) {
-    const s = states[b], off = b * 336;
-    for (let e = 0; e < 12; e++) {
-      const cA = s[EDGE_PAIRS[e][0]], cB = s[EDGE_PAIRS[e][1]];
-      let active = (cA === 1 || cB === 1);
-      if (!active) {
-        for (let j = 0; j <= stageK; j++) {
-          const [e0, e1] = F2L_SLOTS[j].eCol;
-          if ((cA === e0 && cB === e1) || (cA === e1 && cB === e0)) { active = true; break; }
-        }
+function encodeF2LSeq(s, stageK) {
+  const out = new Float32Array(76);
+  out[stageK] = 1.0;
+  const slot = F2L_SLOTS[stageK];
+  const [c0, c1, c2] = slot.cCol;
+  const [e0, e1] = slot.eCol;
+
+  for (let c = 0; c < 8; c++) {
+    const tri = CORNER_TRIPLETS[c];
+    const k0 = s[tri[0]], k1 = s[tri[1]], k2 = s[tri[2]];
+    if ((k0===c0||k1===c0||k2===c0) && (k0===c1||k1===c1||k2===c1) && (k0===c2||k1===c2||k2===c2)) {
+      for (let m = 0; m < 3; m++) {
+        if (s[tri[m]] === c0) out[4 + c * 3 + m] = 1.0;
+        if (s[tri[m]] === c1) out[28 + c * 3 + m] = 1.0;
       }
-      out[off + (e * 2) * 7 + (active ? cA : 6)] = 1.0;
-      out[off + (e * 2 + 1) * 7 + (active ? cB : 6)] = 1.0;
+      break;
     }
-    for (let c = 0; c < 8; c++) {
-      const c0 = s[CORNER_TRIPLETS[c][0]], c1 = s[CORNER_TRIPLETS[c][1]], c2 = s[CORNER_TRIPLETS[c][2]];
-      let active = false;
-      for (let j = 0; j <= stageK; j++) {
-        const [t0, t1, t2] = F2L_SLOTS[j].cCol;
-        if ((c0===t0||c1===t0||c2===t0) && (c0===t1||c1===t1||c2===t1) && (c0===t2||c1===t2||c2===t2)) {
-          active = true; break;
-        }
+  }
+  for (let e = 0; e < 12; e++) {
+    const pr = EDGE_PAIRS[e];
+    const k0 = s[pr[0]], k1 = s[pr[1]];
+    if ((k0===e0 && k1===e1) || (k0===e1 && k1===e0)) {
+      for (let m = 0; m < 2; m++) {
+        if (s[pr[m]] === e0) out[52 + e * 2 + m] = 1.0;
       }
-      out[off + (24 + c * 3) * 7 + (active ? c0 : 6)] = 1.0;
-      out[off + (24 + c * 3 + 1) * 7 + (active ? c1 : 6)] = 1.0;
-      out[off + (24 + c * 3 + 2) * 7 + (active ? c2 : 6)] = 1.0;
+      break;
     }
   }
   return out;
@@ -161,38 +216,6 @@ function encodePLL(s) {
   return out;
 }
 
-class MinHeap {
-  constructor() { this.a = []; }
-  get size() { return this.a.length; }
-  push(item) {
-    this.a.push(item);
-    let i = this.a.length - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (this.a[p].f <= this.a[i].f) break;
-      [this.a[p], this.a[i]] = [this.a[i], this.a[p]];
-      i = p;
-    }
-  }
-  pop() {
-    const top = this.a[0];
-    const last = this.a.pop();
-    if (this.a.length > 0) {
-      this.a[0] = last;
-      let i = 0, n = this.a.length;
-      while (true) {
-        let l = 2 * i + 1, r = 2 * i + 2, best = i;
-        if (l < n && this.a[l].f < this.a[best].f) best = l;
-        if (r < n && this.a[r].f < this.a[best].f) best = r;
-        if (best === i) break;
-        [this.a[i], this.a[best]] = [this.a[best], this.a[i]];
-        i = best;
-      }
-    }
-    return top;
-  }
-}
-
 class RubikCFOPSolver {
   constructor() {
     this.sessions = {};
@@ -203,9 +226,9 @@ class RubikCFOPSolver {
   abort() { this.aborted = true; }
 
   async init(onProgress) {
-    const names = ["cross", "f2l_0", "f2l_1", "f2l_2", "f2l_3", "oll", "pll"];
+    const names = ["cross", "f2l_seq", "oll", "pll"];
     for (let i = 0; i < names.length; i++) {
-      if (onProgress) onProgress(`Đang nạp não AI ${names[i]} (${i+1}/7)...`);
+      if (onProgress) onProgress(`Đang nạp não AI ${names[i]} (${i+1}/4)...`);
       this.sessions[names[i]] = await ort.InferenceSession.create(`./models/${names[i]}.onnx`, {
         executionProviders: ['wasm']
       });
@@ -241,60 +264,7 @@ class RubikCFOPSolver {
     return null;
   }
 
-  async solveF2LPair(startState, stageK, maxIters = 150, popBatch = 8, weight = 0.15, maxMs = 12000, onIter = null) {
-    if (isF2LStageSolved(startState, stageK)) return [];
-    const sess = this.sessions[`f2l_${stageK}`];
-    const visited = new Set([stateKey(startState)]);
-    const h0Res = await sess.run({ input: new ort.Tensor('float32', encodeF2LBatch([startState], stageK), [1, 336]) });
-    const pq = new MinHeap();
-    pq.push({ f: h0Res.output.data[0], g: 0, s: startState, path: [] });
-    const deadline = performance.now() + maxMs;
-
-    for (let it = 0; it < maxIters; it++) {
-      if (this.aborted) throw new Error('CANCELLED');
-      if (pq.size === 0) break;
-      if ((it & 7) === 7 && performance.now() > deadline) break;
-
-      if (onIter && (it % 5 === 0)) {
-        onIter({ iter: it + 1, maxIters, visited: visited.size });
-        await new Promise(r => setTimeout(r, 0)); // Nhường nhịp vẽ giao diện mượt
-      }
-
-      const batchNodes = [];
-      const nPop = Math.min(popBatch, pq.size);
-      for (let p = 0; p < nPop; p++) batchNodes.push(pq.pop());
-
-      const candStates = [], candMeta = [];
-      for (const node of batchNodes) {
-        const lastFace = node.path.length ? ((node.path[node.path.length - 1] / 3) | 0) : -1;
-        for (let m = 0; m < 18; m++) {
-          const f = (m / 3) | 0;
-          if (f === lastFace) continue;
-          if (lastFace >= 0 && (lastFace & 1) === 1 && f === lastFace - 1) continue;
-          const ns = applyMove(node.s, m);
-          const newPath = node.path.concat(m);
-          if (isF2LStageSolved(ns, stageK)) return newPath;
-          const key = stateKey(ns);
-          if (!visited.has(key)) {
-            visited.add(key);
-            candStates.push(ns);
-            candMeta.push({ g: node.g + 1, s: ns, path: newPath });
-          }
-        }
-      }
-      if (candStates.length === 0) continue;
-      const encoded = encodeF2LBatch(candStates, stageK);
-      const res = await sess.run({ input: new ort.Tensor('float32', encoded, [candStates.length, 336]) });
-      const hVals = res.output.data;
-      for (let i = 0; i < candMeta.length; i++) {
-        const meta = candMeta[i];
-        pq.push({ f: weight * meta.g + hVals[i], g: meta.g, s: meta.s, path: meta.path });
-      }
-    }
-    return null;
-  }
-
-  async predictLL(sess, vec, inDim, maxLen) {
+  async predictSeq(sess, vec, inDim, maxLen) {
     const res = await sess.run({ input: new ort.Tensor('float32', vec, [1, inDim]) });
     const logits = res.output.data;
     const moves = [];
@@ -312,74 +282,60 @@ class RubikCFOPSolver {
 
   async solveFullCFOP(startState, onProgress) {
     this.aborted = false;
+    validateCubeState(startState);
+
     let s = startState.slice();
     const out = { Cross: [], F2L: [], OLL: [], PLL: [] };
     const emit = (ev) => { if (onProgress) onProgress(ev); };
-    const yieldUI = () => new Promise(r => setTimeout(r, 15));
+    const yieldUI = () => new Promise(r => setTimeout(r, 10));
 
     // 0. Cross
-    emit({ stage: 0, status: 'run', pct: 5, detail: 'Đang tìm đường giải Cross...' });
+    emit({ stage: 0, status: 'run', pct: 10, detail: 'Đang giải Cross...' });
     await yieldUI();
     let ts = performance.now();
     let crossIdx = await this.solveCross(s, 48, 10);
     if (!crossIdx) crossIdx = await this.solveCross(s, 100, 10);
-    if (!crossIdx) throw new Error("Không giải được Cross (kiểm tra lại màu đã quét!).");
+    if (!crossIdx) throw new Error("Không giải được Cross!");
     s = applySequence(s, crossIdx);
     out.Cross = crossIdx.map(i => MOVE_NAMES[i]);
-    emit({ stage: 0, status: 'done', pct: 15, moves: out.Cross.length, ms: performance.now() - ts });
+    emit({ stage: 0, status: 'done', pct: 30, moves: out.Cross.length, ms: performance.now() - ts });
 
-    // 1..4. F2L
-    const tiers = [
-      { label: 'Lượt 1/3 (nhanh)', maxIters: 150, popBatch: 8,  weight: 0.15, maxMs: 12000 },
-      { label: 'Lượt 2/3 (rộng)',  maxIters: 250, popBatch: 16, weight: 0.28, maxMs: 18000 },
-      { label: 'Lượt 3/3 (sâu)',   maxIters: 500, popBatch: 32, weight: 0.35, maxMs: 25000 },
-    ];
+    // 1..4. F2L bằng F2LSeqNet (siêu tốc, không cần tìm kiếm A*)
     for (let k = 0; k < 4; k++) {
       const stageId = k + 1;
-      const basePct = 15 + k * 18;
-      emit({ stage: stageId, status: 'run', pct: basePct + 2, detail: `Đang giải F2L-${F2L_SLOTS[k].name}...` });
+      emit({ stage: stageId, status: 'run', pct: 30 + k * 14, detail: `Đang giải F2L-${F2L_SLOTS[k].name}...` });
       await yieldUI();
       ts = performance.now();
-      let pm = null;
-      for (let tIdx = 0; tIdx < tiers.length; tIdx++) {
-        const cfg = tiers[tIdx];
-        pm = await this.solveF2LPair(s, k, cfg.maxIters, cfg.popBatch, cfg.weight, cfg.maxMs, info => {
-          const frac = Math.min(1, info.iter / cfg.maxIters);
-          emit({
-            stage: stageId, status: 'prog',
-            pct: Math.round(basePct + 2 + frac * 14),
-            detail: `${cfg.label} · vòng ${info.iter}/${cfg.maxIters} · đã duyệt ${info.visited.toLocaleString()} thế`
-          });
-        });
-        if (pm) break;
-      }
-      if (!pm) throw new Error(`Không giải được F2L-${F2L_SLOTS[k].name}. Hãy kiểm tra xem có quét nhầm góc/cạnh nào không!`);
+      const pm = await this.predictSeq(this.sessions.f2l_seq, encodeF2LSeq(s, k), 76, 13);
       s = applySequence(s, pm);
+      if (!isF2LStageSolved(s, k)) {
+        throw new Error(`F2L-${F2L_SLOTS[k].name} chưa khớp (kiểm tra lại thế quét).`);
+      }
       const mNames = pm.map(i => MOVE_NAMES[i]);
       out.F2L.push({ slot: F2L_SLOTS[k].name, moves: mNames });
-      emit({ stage: stageId, status: 'done', pct: basePct + 18, moves: mNames.length, ms: performance.now() - ts });
+      emit({ stage: stageId, status: 'done', pct: 30 + (k + 1) * 14, moves: mNames.length, ms: performance.now() - ts });
     }
 
     // 5. OLL
-    emit({ stage: 5, status: 'run', pct: 90, detail: 'Đang nhận diện thế OLL...' });
+    emit({ stage: 5, status: 'run', pct: 88, detail: 'Đang giải OLL...' });
     await yieldUI();
     ts = performance.now();
-    const ollIdx = await this.predictLL(this.sessions.oll, encodeOLL(s), 20, 16);
+    const ollIdx = await this.predictSeq(this.sessions.oll, encodeOLL(s), 20, 16);
     s = applySequence(s, ollIdx);
     out.OLL = ollIdx.map(i => MOVE_NAMES[i]);
-    emit({ stage: 5, status: 'done', pct: 95, moves: out.OLL.length, ms: performance.now() - ts });
+    emit({ stage: 5, status: 'done', pct: 94, moves: out.OLL.length, ms: performance.now() - ts });
 
     // 6. PLL
-    emit({ stage: 6, status: 'run', pct: 96, detail: 'Đang nhận diện thế PLL...' });
+    emit({ stage: 6, status: 'run', pct: 96, detail: 'Đang giải PLL...' });
     await yieldUI();
     ts = performance.now();
-    const pllIdx = await this.predictLL(this.sessions.pll, encodePLL(s), 48, 26);
+    const pllIdx = await this.predictSeq(this.sessions.pll, encodePLL(s), 48, 26);
     s = applySequence(s, pllIdx);
     out.PLL = pllIdx.map(i => MOVE_NAMES[i]);
     emit({ stage: 6, status: 'done', pct: 100, moves: out.PLL.length, ms: performance.now() - ts });
 
     if (!isSolved(s)) {
-      throw new Error("Tầng cuối chưa khớp hoàn chỉnh — khả năng cao có 1 ô quét sai màu hoặc cục Rubik bị lật góc vật lý!");
+      throw new Error("Tầng cuối chưa khớp hoàn chỉnh!");
     }
     return out;
   }
