@@ -2,7 +2,8 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const FN = ['U','D','F','B','L','R'], FVN = ['Trên','Đáy','Trước','Sau','Trái','Phải'];
-  const DEF = [[245,245,245],[250,204,21],[34,197,94],[59,130,246],[249,115,22],[239,68,68]];
+  // Hệ màu chuẩn khi úp Trắng xuống đáy (D = Cross Trắng, U = Vàng, F = Xanh lá, B = Xanh dương, L = Đỏ, R = Cam)
+  const DEF = [[250,204,21],[245,245,245],[34,197,94],[59,130,246],[239,68,68],[249,115,22]];
   const SCAN = [2,5,3,4,0,1];
   const NB = { 2:[0,1,4,5], 5:[0,1,2,3], 3:[0,1,5,4], 4:[0,1,3,2], 0:[3,2,4,5], 1:[2,3,4,5] };
   const PH_COL = { Cross:'#4f9fd0', F2L:'#9a8cd6', OLL:'#e8a33d', PLL:'#5fb98a', FIX:'#e0685d' };
@@ -10,6 +11,7 @@
     '1. Cross (Chữ thập đáy)', '2. F2L - Cặp FL', '3. F2L - Cặp FR',
     '4. F2L - Cặp BL', '5. F2L - Cặp BR', '6. OLL (Mặt trên)', '7. PLL (Hoàn thiện)'
   ];
+  const EXT_MOVE_NAMES = MOVE_NAMES.concat(['M', 'M2', "M'", 'r', 'r2', "r'"]);
   const STAT_KEY = 'rubik_cfop_stats_v1';
   const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
   const buzz = () => { try { navigator.vibrate && navigator.vibrate(15); } catch (e) {} };
@@ -24,6 +26,48 @@
   let cube = null;
   let sol = null, p = 0, playing = false, token = 0, speed = 1;
   let lastRunStat = null;
+
+  /* ---------- Lớp phiên dịch rút gọn R2 L2 -> M2 (kèm kiểm chứng 54 ô) ---------- */
+  function rotX(fm, cnt) {
+    for (let k = 0; k < cnt; k++) {
+      const u = fm[0]; fm[0] = fm[2]; fm[2] = fm[1]; fm[1] = fm[3]; fm[3] = u;
+    }
+  }
+  function isIdFm(fm) { return fm.every((v, i) => v === i); }
+  function compressSliceMoves(origIdx, phaseStartState) {
+    if (origIdx.length < 2) return origIdx;
+    const fm = [0, 1, 2, 3, 4, 5]; // logical -> physical
+    const out = [];
+    for (let i = 0; i < origIdx.length; i++) {
+      const m1 = origIdx[i], f1 = (m1 / 3) | 0, q1 = m1 % 3, lf1 = fm.indexOf(f1);
+      if (i + 1 < origIdx.length) {
+        const m2 = origIdx[i + 1], f2 = (m2 / 3) | 0, q2 = m2 % 3, lf2 = fm.indexOf(f2);
+        if (((lf1 === 4 && lf2 === 5) || (lf1 === 5 && lf2 === 4)) && q1 === 1 && q2 === 1) {
+          out.push(19); rotX(fm, 2); i++; continue; // M2
+        }
+        if ((lf1 === 5 && q1 === 0 && lf2 === 4 && q2 === 2) || (lf1 === 4 && q1 === 2 && lf2 === 5 && q2 === 0)) {
+          out.push(18); rotX(fm, 3); i++; continue; // M
+        }
+        if ((lf1 === 5 && q1 === 2 && lf2 === 4 && q2 === 0) || (lf1 === 4 && q1 === 0 && lf2 === 5 && q2 === 2)) {
+          out.push(20); rotX(fm, 1); i++; continue; // M'
+        }
+      }
+      if (!isIdFm(fm) && lf1 === 4) {
+        // Đóng lại góc xoay x bằng r / r2 / r' (như trong OLL 57, OLL 20)
+        out.push(21 + q1);
+        rotX(fm, q1 === 0 ? 1 : q1 === 1 ? 2 : 3);
+        continue;
+      }
+      out.push(lf1 * 3 + q1);
+    }
+    if (!isIdFm(fm) || out.length >= origIdx.length) return origIdx;
+    // Kiểm chứng toán học 100% trước khi chấp nhận chuỗi rút gọn
+    let sOrig = phaseStartState.slice(), sComp = phaseStartState.slice();
+    for (const m of origIdx) sOrig = applyMove(sOrig, m);
+    for (const m of out) sComp = Cube3D.applyAnyMove(sComp, m);
+    for (let i = 0; i < 54; i++) if (sOrig[i] !== sComp[i]) return origIdx;
+    return out;
+  }
 
   function loadAllStats() {
     try {
@@ -92,7 +136,7 @@
     const nb = NB[f];
     ['eT','eB','eL','eR'].forEach((id, i) => { $(id).innerHTML = edgeHTML(nb[i]); });
     $('bSnap').textContent = `Chụp mặt ${FN[f]} (${FVN[f]}) — tâm ${got.has(f) ? '✓ đã quét' : ''}`.trim();
-    $('status').textContent = got.size === 6 ? 'Đủ 6 mặt! Bấm tab 2 để kiểm tra, hoặc chụp lại mặt bất kỳ.' : `Đã quét ${got.size}/6 mặt. Giữ U trên cùng theo viền chỉ dẫn.`;
+    $('status').textContent = got.size === 6 ? 'Đủ 6 mặt! Bấm tab 2 để kiểm tra, hoặc chụp lại mặt bất kỳ.' : `Đã quét ${got.size}/6 mặt. Giữ mặt Vàng (U) trên cùng, Trắng (D) dưới đáy.`;
   }
   async function startCam() {
     try {
@@ -261,18 +305,22 @@
       }, { allowPhysicalFix });
 
       const totalMs = performance.now() - t0;
-      const groups = [{ n: 'Cross', c: PH_COL.Cross, m: res.Cross }]
-        .concat(res.F2L.map(x => ({ n: 'F2L-' + x.slot, c: PH_COL.F2L, m: x.moves })))
-        .concat([{ n: 'OLL', c: PH_COL.OLL, m: res.OLL }, { n: 'PLL', c: PH_COL.PLL, m: res.PLL }]);
+      const groups = [{ n: 'Cross', c: PH_COL.Cross, m: res.Cross, st: 0 }]
+        .concat(res.F2L.map((x, idx) => ({ n: 'F2L-' + x.slot, c: PH_COL.F2L, m: x.moves, st: 1 + idx })))
+        .concat([{ n: 'OLL', c: PH_COL.OLL, m: res.OLL, st: 5 }, { n: 'PLL', c: PH_COL.PLL, m: res.PLL, st: 6 }]);
 
       const steps = [], phases = [], states = [state.slice()];
+      const phaseCounts = [0, 0, 0, 0, 0, 0, 0];
       for (const g of groups) {
         const sIdx = steps.length;
-        for (const nm of g.m) {
-          const m = MOVE_NAMES.indexOf(nm);
-          steps.push({ type: 'move', m, label: nm, col: g.c });
-          states.push(applyMove(states[states.length - 1], m));
+        const origIdx = g.m.map(nm => MOVE_NAMES.indexOf(nm));
+        const compIdx = compressSliceMoves(origIdx, states[states.length - 1]);
+        for (const m of compIdx) {
+          steps.push({ type: 'move', m, label: EXT_MOVE_NAMES[m], col: g.c });
+          states.push(Cube3D.applyAnyMove(states[states.length - 1], m));
         }
+        phaseCounts[g.st] = compIdx.length;
+        if (runStages[g.st]) runStages[g.st].moves = compIdx.length;
         phases.push({ name: g.n, col: g.c, s: sIdx, e: steps.length });
       }
       if (res.physicalFixes && res.physicalFixes.length > 0) {
@@ -284,20 +332,18 @@
         phases.push({ name: 'Sửa tay', col: PH_COL.FIX, s: sIdx, e: steps.length });
       }
 
-      // Lưu thống kê ván hiện tại & cộng dồn All-Time
-      const fLen = res.F2L.reduce((a, b) => a + b.moves.length, 0);
+      const cLen = phaseCounts[0];
+      const fLen = phaseCounts[1] + phaseCounts[2] + phaseCounts[3] + phaseCounts[4];
+      const oLen = phaseCounts[5];
+      const pLen = phaseCounts[6];
       const physCnt = res.physicalFixes ? res.physicalFixes.length : 0;
       const legalMoves = steps.length - physCnt;
+
       lastRunStat = {
         stages: runStages,
-        crossMoves: res.Cross.length,
-        f2lMoves: fLen,
-        ollMoves: res.OLL.length,
-        pllMoves: res.PLL.length,
-        totalMoves: legalMoves,
-        physFixes: res.physicalFixes || [],
-        totalMs,
-        source: isCameraRun ? 'Camera thật' : 'Scramble mẫu'
+        crossMoves: cLen, f2lMoves: fLen, ollMoves: oLen, pllMoves: pLen,
+        totalMoves: legalMoves, physFixes: res.physicalFixes || [],
+        totalMs, source: isCameraRun ? 'Camera thật' : 'Scramble mẫu'
       };
 
       const all = loadAllStats();
@@ -306,16 +352,12 @@
       if (physCnt > 0) all.physFixes++;
       if (all.bestMoves === null || legalMoves < all.bestMoves) all.bestMoves = legalMoves;
       if (all.bestMs === null || totalMs < all.bestMs) all.bestMs = totalMs;
-      all.sumMoves += legalMoves;
-      all.sumMs += totalMs;
-      all.sumCross += res.Cross.length;
-      all.sumF2L += fLen;
-      all.sumOLL += res.OLL.length;
-      all.sumPLL += res.PLL.length;
+      all.sumMoves += legalMoves; all.sumMs += totalMs;
+      all.sumCross += cLen; all.sumF2L += fLen; all.sumOLL += oLen; all.sumPLL += pLen;
       for (let i = 0; i < 7; i++) if (runStages[i]) all.stageMs[i] += runStages[i].ms;
       saveAllStats(all);
 
-      sol = { start: state.slice(), steps, states, phases, res, dt: (totalMs / 1000).toFixed(2) };
+      sol = { start: state.slice(), steps, states, phases, counts: { cLen, fLen, oLen, pLen, physCnt }, dt: (totalMs / 1000).toFixed(2) };
       p = 0; playing = false; token++;
       renderSol();
       renderStats();
@@ -338,14 +380,12 @@
   }
 
   function renderStats() {
-    // 1. Statistic for this run
     if (!lastRunStat) {
       $('statRunTag').textContent = 'Chưa giải';
       $('statRunBody').innerHTML = `<div class="empty" style="padding:18px 8px">Hãy giải một khối Rubik để xem chi tiết từng pha.</div>`;
     } else {
-      const r = lastRunStat;
+      const r = lastRunStat, tot = Math.max(1, r.totalMoves);
       $('statRunTag').textContent = r.source;
-      const tot = Math.max(1, r.totalMoves);
       const bar = `
         <div class="sbar" title="Tỷ lệ số bước: Cross / F2L / OLL / PLL">
           <i style="width:${r.crossMoves/tot*100}%;background:${PH_COL.Cross}"></i>
@@ -371,20 +411,15 @@
       $('statRunBody').innerHTML = kpis + bar + rows + `<div class="stat-note">Cross: ${r.crossMoves} · F2L: ${r.f2lMoves} · OLL: ${r.ollMoves} · PLL: ${r.pllMoves}</div>`;
     }
 
-    // 2. Statistic All Time
     const all = loadAllStats();
     if (all.solves === 0) {
       $('statAllBody').innerHTML = `<div class="empty" style="padding:16px 8px">Chưa có dữ liệu tích lũy.</div>`;
     } else {
       const n = all.solves;
-      const avgM = (all.sumMoves / n).toFixed(1);
-      const avgMs = all.sumMs / n;
-      const avgC = (all.sumCross / n).toFixed(1);
-      const avgF = (all.sumF2L / n).toFixed(1);
-      const avgO = (all.sumOLL / n).toFixed(1);
-      const avgP = (all.sumPLL / n).toFixed(1);
+      const avgM = (all.sumMoves / n).toFixed(1), avgMs = all.sumMs / n;
+      const avgC = (all.sumCross / n).toFixed(1), avgF = (all.sumF2L / n).toFixed(1);
+      const avgO = (all.sumOLL / n).toFixed(1), avgP = (all.sumPLL / n).toFixed(1);
       const totAvg = Math.max(1, all.sumMoves);
-
       $('statAllBody').innerHTML = `
         <div class="stat-kpis">
           <div class="kpi"><small>Tổng số ván đã giải</small><b>${n} ván</b></div>
@@ -415,9 +450,9 @@
     $('solEmpty').style.display = 'none'; $('solBody').style.display = '';
     $('phases').innerHTML = sol.phases.map((ph, i) => `<div data-i="${i}" style="--c:${ph.col}" class="${ph.e === ph.s ? 'skip' : ''}">${ph.name}<small>${ph.e - ph.s ? ph.e - ph.s + ' bước' : 'Bỏ qua'}</small></div>`).join('');
     $('chips').innerHTML = sol.steps.map((st, i) => `<span data-i="${i}" style="--c:${st.col}">${st.label}</span>`).join('');
-    const fLen = sol.res.F2L.reduce((a, b) => a + b.moves.length, 0);
-    const fixNote = sol.res.physicalFixes.length ? ` + ${sol.res.physicalFixes.length} sửa tay` : '';
-    $('info').innerHTML = `<span>C:${sol.res.Cross.length} · F:${fLen} · O:${sol.res.OLL.length} · P:${sol.res.PLL.length}${fixNote} → <b>${sol.steps.length} bước</b></span><span>${sol.dt}s (offline)</span>`;
+    const c = sol.counts;
+    const fixNote = c.physCnt ? ` + ${c.physCnt} sửa tay` : '';
+    $('info').innerHTML = `<span>C:${c.cLen} · F:${c.fLen} · O:${c.oLen} · P:${c.pLen}${fixNote} → <b>${sol.steps.length} bước</b></span><span>${sol.dt}s (offline)</span>`;
   }
 
   function updSol() {
@@ -430,9 +465,17 @@
     if (p < N) {
       const st = sol.steps[p];
       if (st.type === 'move') {
-        const f = (st.m / 3) | 0, t = st.m % 3;
-        $('mv').textContent = st.label; $('ar').textContent = SYM[t];
-        $('tx').textContent = `Mặt ${FVN[f]} (${FN[f]}) ${DES[t]}`;
+        const t = st.m % 3;
+        $('ar').textContent = SYM[t];
+        $('mv').textContent = st.label;
+        if (st.m < 18) {
+          const f = (st.m / 3) | 0;
+          $('tx').textContent = `Mặt ${FVN[f]} (${FN[f]}) ${DES[t]}`;
+        } else if (st.m < 21) {
+          $('tx').textContent = `Lát giữa (theo chiều L) ${DES[t]}`;
+        } else {
+          $('tx').textContent = `2 lớp Phải (r) ${DES[t]}`;
+        }
       } else {
         $('mv').textContent = st.label; $('ar').textContent = st.sym;
         $('tx').textContent = st.desc;
@@ -441,7 +484,11 @@
     $('pos').textContent = `Bước ${p}/${N}`;
     if (cube && !playing && cube.anim === null) {
       const st = p < N ? sol.steps[p] : null;
-      cube.setHint(st ? (st.type === 'move' ? (st.m / 3) | 0 : 0) : null);
+      if (!st) cube.setHint(null);
+      else if (st.type === 'fix') cube.setHint(0);
+      else if (st.m < 18) cube.setHint((st.m / 3) | 0);
+      else if (st.m < 21) cube.setHint('M');
+      else cube.setHint('r');
     }
   }
   function updPlay() { const b = $('bPlay'); if (b) b.innerHTML = playing ? '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>'; }
@@ -470,9 +517,9 @@
     if (p <= 0) return;
     const k = p - 1, st = sol.steps[k];
     if (st.type === 'move') {
-      const m = st.m, inv = ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 1 ? 1 : 0);
+      const m = st.m, invM = ((m / 3) | 0) * 3 + (m % 3 === 0 ? 2 : m % 3 === 1 ? 1 : 0);
       cube.setState(sol.states[p]); cube.setHint(null);
-      const ok = await cube.animate(inv, dur());
+      const ok = await cube.animate(invM, dur());
       if (ok) { p = k; updSol(); }
     } else {
       cube.setState(sol.states[k]); p = k; updSol();
