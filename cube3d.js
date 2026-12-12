@@ -1,24 +1,50 @@
-// Trình vẽ Rubik 3D thuần Canvas 2D (không thư viện). Dùng chung quy ước 54 ô với rubik_solver.js.
+// Trình vẽ Rubik 3D thuần Canvas 2D (hỗ trợ cả lát giữa M và 2 lớp r, mặc định Cross Trắng ở đáy D).
 (function () {
-  // Thứ tự mặt: 0 U, 1 D, 2 F, 3 B, 4 L, 5 R. Hệ trục: +x = R, +y = U, +z = F.
   const NRM = [[0,1,0],[0,-1,0],[0,0,1],[0,0,-1],[-1,0,0],[1,0,0]];
-  // [hướng cột (trái->phải), hướng hàng (trên->dưới)] khi nhìn trực diện vào mặt
   const UV = [
     [[1,0,0],[0,0,1]], [[1,0,0],[0,0,-1]], [[1,0,0],[0,-1,0]],
     [[-1,0,0],[0,-1,0]], [[0,0,1],[0,-1,0]], [[0,0,-1],[0,-1,0]],
   ];
-  const Q = [1, 2, -1]; // X, X2, X' => số góc 90°
+  const Q = [1, 2, -1];
   const ST = [];
   for (let i = 0; i < 54; i++) {
     const f = (i / 9) | 0, c = i % 3, r = ((i % 9) / 3) | 0, n = NRM[f], u = UV[f][0], v = UV[f][1];
     const cu = [0,1,2].map(a => n[a] + (c - 1) * u[a] + (r - 1) * v[a]);
     ST.push({ f, n, u, v, cu, ctr: [0,1,2].map(a => cu[a] + 0.5 * n[a]) });
   }
-  const LAYER = NRM.map((n, f) => {
+  const LAYER = NRM.map(n => {
     const s = new Set();
     ST.forEach((t, i) => { if (t.cu[0]*n[0] + t.cu[1]*n[1] + t.cu[2]*n[2] === 1) s.add(i); });
     return s;
   });
+  const LAYER_M = new Set(), LAYER_r = new Set();
+  ST.forEach((t, i) => {
+    if (t.cu[0] === 0) LAYER_M.add(i);
+    if (t.cu[0] >= 0) LAYER_r.add(i);
+  });
+
+  // Hoán vị cho M (18), M2 (19), M' (20), r (21), r2 (22), r' (23)
+  function makeSlicePerm(cycles) {
+    const p = Array.from({ length: 54 }, (_, i) => i);
+    for (const [dst, src] of cycles) for (let k = 0; k < dst.length; k++) p[dst[k]] = src[k];
+    return p;
+  }
+  const PERM_M  = makeSlicePerm([[[19,22,25],[1,4,7]], [[10,13,16],[19,22,25]], [[34,31,28],[10,13,16]], [[1,4,7],[34,31,28]]]);
+  const PERM_M2 = PERM_M.map(i => PERM_M[i]);
+  const PERM_M3 = PERM_M2.map(i => PERM_M[i]);
+  const PERM_r  = MOVE_PERMS[15].map(i => PERM_M3[i]); // R (15) + M' (PERM_M3)
+  const PERM_r2 = PERM_r.map(i => PERM_r[i]);
+  const PERM_r3 = PERM_r2.map(i => PERM_r[i]);
+  const EXT_PERMS = [PERM_M, PERM_M2, PERM_M3, PERM_r, PERM_r2, PERM_r3];
+
+  function applyAnyMove(state, m) {
+    if (m < 18) return applyMove(state, m);
+    const perm = EXT_PERMS[m - 18];
+    const next = new Uint8Array(54);
+    for (let i = 0; i < 54; i++) next[i] = state[perm[i]];
+    return next;
+  }
+
   function rot(p, ax, a) {
     const c = Math.cos(a), s = Math.sin(a), d = ax[0]*p[0] + ax[1]*p[1] + ax[2]*p[2];
     const x = [ax[1]*p[2] - ax[2]*p[1], ax[2]*p[0] - ax[0]*p[2], ax[0]*p[1] - ax[1]*p[0]];
@@ -26,7 +52,6 @@
   }
   const near = (a, b) => Math.abs(a[0]-b[0]) + Math.abs(a[1]-b[1]) + Math.abs(a[2]-b[2]) < 1e-6;
   const SIGN = [];
-  // Tự dò chiều quay hình học khớp với MOVE_PERMS của solver
   function detect() {
     let ok = true;
     for (let f = 0; f < 6; f++) {
@@ -51,7 +76,8 @@
     constructor(cv) {
       this.cv = cv; this.ctx = cv.getContext('2d');
       this.state = solvedCube();
-      this.colors = ['#f5f5f5','#facc15','#22c55e','#3b82f6','#f97316','#ef4444'];
+      // 0:U Vàng, 1:D Trắng (Cross), 2:F Xanh lá, 3:B Xanh dương, 4:L Đỏ, 5:R Cam
+      this.colors = ['#facc15','#f5f5f5','#22c55e','#3b82f6','#ef4444','#f97316'];
       this.yaw = -0.62; this.pitch = 0.5;
       this.anim = null; this.hint = null; this._tok = 0; this._fin = null;
       this.ok = detect();
@@ -95,7 +121,6 @@
       }
       return null;
     }
-    // Đổi vector vuốt trên màn hình thành nước đi (0..17), hoặc -1 nếu là lớp giữa
     swipeMove(i, dx, dy) {
       const it = this._items.find(t => t.i === i); if (!it) return -1;
       const q = it.q, s = ST[i], cr = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
@@ -126,7 +151,7 @@
           const t = Math.min(1, (now - t0) / dur);
           this.anim.e = t < 0.5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
           if (t < 1) { this.draw(); requestAnimationFrame(tick); }
-          else { this.state = applyMove(this.state, m); this.anim = null; this._fin = null; this.draw(); res(true); }
+          else { this.state = applyAnyMove(this.state, m); this.anim = null; this._fin = null; this.draw(); res(true); }
         };
         requestAnimationFrame(tick);
       });
@@ -136,15 +161,20 @@
       if (!w) return;
       ctx.clearRect(0, 0, w, h);
       const k = w / 6, D = 9, cx = w / 2, cy = h / 2, A = this.anim;
-      const f0 = A ? (A.m / 3) | 0 : -1;
-      const ang = A ? SIGN[f0] * Q[A.m % 3] * Math.PI / 2 * A.e : 0;
+      let activeSet = null, ax = null, ang = 0;
+      if (A) {
+        const m = A.m;
+        if (m < 18) { const f0 = (m/3)|0; activeSet = LAYER[f0]; ax = NRM[f0]; ang = SIGN[f0] * Q[m%3] * Math.PI/2 * A.e; }
+        else if (m < 21) { activeSet = LAYER_M; ax = NRM[4]; ang = SIGN[4] * Q[m%3] * Math.PI/2 * A.e; }
+        else { activeSet = LAYER_r; ax = NRM[5]; ang = SIGN[5] * Q[m%3] * Math.PI/2 * A.e; }
+      }
       const cw = Math.cos(this.yaw), sw = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
       const V = p => { const x = p[0]*cw + p[2]*sw, z = -p[0]*sw + p[2]*cw; return [x, p[1]*cp - z*sp, p[1]*sp + z*cp]; };
       const P = p => { const s = k * D / (D - p[2]); return [cx + p[0]*s, cy - p[1]*s]; };
       const items = [], SG = [[-1,-1],[1,-1],[1,1],[-1,1]];
       for (let i = 0; i < 54; i++) {
-        const s = ST[i], mv = A && LAYER[f0].has(i);
-        const T = p => V(mv ? rot(p, NRM[f0], ang) : p);
+        const s = ST[i], mv = activeSet && activeSet.has(i);
+        const T = p => V(mv ? rot(p, ax, ang) : p);
         const c = T(s.ctr), n = T(s.n);
         if (n[0]*(-c[0]) + n[1]*(-c[1]) + n[2]*(D - c[2]) <= 0) continue;
         const q = SG.map(([a, b]) => P(T([0,1,2].map(m => s.ctr[m] + 0.5*a*s.u[m] + 0.5*b*s.v[m]))));
@@ -165,10 +195,14 @@
         }
         ctx.closePath(); ctx.fillStyle = this.colors[this.state[it.i]]; ctx.fill();
         ctx.fillStyle = `rgba(0,0,0,${it.sh})`; ctx.fill();
-        if (!A && this.hint === ST[it.i].f) { ctx.strokeStyle = '#fff'; ctx.lineWidth = w / 130; ctx.stroke(); }
+        if (!A && this.hint !== null) {
+          const hl = this.hint === 'M' ? LAYER_M.has(it.i) : this.hint === 'r' ? LAYER_r.has(it.i) : this.hint === ST[it.i].f;
+          if (hl) { ctx.strokeStyle = '#fff'; ctx.lineWidth = w / 130; ctx.stroke(); }
+        }
       }
     }
   }
   Cube3D.check = detect;
+  Cube3D.applyAnyMove = applyAnyMove;
   window.Cube3D = Cube3D;
 })();
